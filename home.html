@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CockFighting Home Page</title>
-<meta name="claude:search" content="Home page for a golf side-game app for groups of friends and golf clubs. It explains how players set up skins, Nassau and other betting games, enter scores and see who owes whom, and how clubs run member games. It has a phone mock-up on a striped fairway hero, game cards, a club dashboard preview and an early access sign-up. Also known as a landing page or marketing site.">
+<meta name="claude:search" content="Home page for a golf side-game app for groups of friends and golf clubs. It explains how players set up skins, Nassau, wolf, nines, Vegas, Scotch and other betting games, enter scores and see who owes whom, and how clubs run member games and event sign-ups. It has a phone mock-up on a striped fairway hero, game cards, a club dashboard preview and an early access sign-up. Also known as a landing page or marketing site.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -84,7 +84,7 @@ nav .btn{min-height:42px;padding:0 18px;font-size:16px}
 .step p{color:var(--mute);margin:8px 0 0}
 
 .games{background:var(--panel)}
-.gg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:36px}
+.gg{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:16px;margin-top:36px}
 .game{background:var(--bg);border:1px solid var(--line);border-radius:18px;padding:22px}
 .game .tag{display:inline-block;font-size:13px;font-weight:700;padding:3px 10px;border-radius:10px;background:#e6f2eb;color:var(--green);margin-bottom:12px}
 .game .tag.soon{background:#fdf0cc;color:#7a5a00}
@@ -153,7 +153,7 @@ footer p{margin:0;max-width:60ch}
 <nav aria-label="Main">
   <div class="in">
     <a class="logo" href="#top"><svg aria-hidden="true"><use href="#mk"/></svg><span data-brand>CockFighting</span></a>
-    <ul><li><a href="#how">How it works</a></li><li><a href="#games">Games</a></li><li><a href="#clubs">For clubs</a></li></ul>
+    <ul><li><a href="#how">How it works</a></li><li><a href="#games">Games</a></li><li><a href="#clubs">For clubs</a></li><li><a href="https://claude.ai/artifact/BmZsf1AXfgj2zDA7XMpNu4">Events</a></li></ul>
     <a class="btn gold" href="#join">Get early access</a>
   </div>
 </nav>
@@ -220,14 +220,16 @@ footer p{margin:0;max-width:60ch}
 <section class="band games" id="games">
   <div class="in">
     <h2>All the games your group already plays</h2>
-    <p class="lede">The scoring rules are built in, carry-overs and presses included, so the math is never up for debate.</p>
+    <p class="lede">The rules are built in, from carry-overs and presses to birdie flips and sweeps, with handicaps on every game. The math is never up for debate.</p>
     <div class="gg">
-      <div class="game"><span class="tag">Ready now</span><h3>Skins</h3><p>Low score wins the hole. Ties carry over and the pot grows.</p></div>
-      <div class="game"><span class="tag">Ready now</span><h3>Nassau</h3><p>Three bets in one: front nine, back nine and the full eighteen.</p></div>
-      <div class="game"><span class="tag">Ready now</span><h3>Birdie bonus</h3><p>Everyone pays the player who makes birdie. Eagles pay double.</p></div>
-      <div class="game"><span class="tag soon">Coming soon</span><h3>Wolf</h3><p>Rotating captain picks a partner or goes lone wolf for double.</p></div>
-      <div class="game"><span class="tag soon">Coming soon</span><h3>Vegas</h3><p>Team scores become two-digit numbers. Swings get big, fast.</p></div>
-      <div class="game"><span class="tag soon">Coming soon</span><h3>Best ball &amp; match play</h3><p>Team formats with full handicap strokes on the right holes.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Skins</h3><p>Low score wins the hole. Ties carry over and the pot grows. Pay per skin or split a buy-in pot.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Nassau</h3><p>Front nine, back nine and the full 18. Everyone vs everyone or 2 vs 2, with automatic presses.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Wolf</h3><p>A rotating captain picks a partner after the tee shots, or goes lone wolf for double.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Nines</h3><p>Three players split 9 points every hole: 5 for low, 3 for middle, 1 for high.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Vegas</h3><p>Team scores become two-digit numbers. Birdies flip the other side, so swings get big fast.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Scotch</h3><p>Two-man teams play for low ball, low total and closest to the pin. Sweep a hole to double it.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Birdies</h3><p>Everyone pays the player who makes a birdie. Eagles pay more.</p></div>
+      <div class="game"><span class="tag soon">Coming soon</span><h3>Left Right Center</h3><p>Your group’s house game. Tell us how you play it and we’ll build it in.</p></div>
     </div>
   </div>
 </section>
@@ -238,13 +240,13 @@ footer p{margin:0;max-width:60ch}
       <h2>Run the club's games from one screen</h2>
       <p class="lede">Weekly skins, member-guest side pots and season-long leagues, without the pro shop whiteboard.</p>
       <ul class="ticks">
-        <li>Sign-ups, pairings and tee times in one place</li>
+        <li>Shareable sign-up pages with waitlists, and groups balanced by handicap</li>
         <li>Live leaderboards on the clubhouse TV</li>
         <li>Pot totals and payouts calculated automatically</li>
         <li>Season standings and member history</li>
         <li>Your club's logo and colours on every screen</li>
       </ul>
-      <a class="btn green" href="#join">Book a club demo</a>
+      <div style="display:flex;flex-wrap:wrap;gap:10px"><a class="btn green" href="https://claude.ai/artifact/BmZsf1AXfgj2zDA7XMpNu4">Create an event</a><a class="btn" style="border-color:var(--line)" href="#join">Book a club demo</a></div>
     </div>
     <div class="dash" role="img" aria-label="Club dashboard showing Wednesday skins results">
       <div class="bar">Wednesday Skins <span>Hole 18 complete</span></div>

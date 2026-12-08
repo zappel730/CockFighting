@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CockFighting Events</title>
+<meta name="claude:search" content="Golf event sign-up pages. Organizers create an event with date, tee time, course, games and spots, then share a link; golfers open it, see the details and who is playing, and add their name and handicap. Full events get a waitlist, and organizers can close sign-ups and make groups balanced by handicap. Looks like a tee sheet with a big calendar date under a fairway-green band. Also known as a tournament registration or event RSVP page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE clubhouse notice board: clear, friendly, quick to act on from a phone
+   IDEA the pro shop tee sheet, with a tear-off calendar date for each event
+   PICTURE the event card: big date block, spots meter and the list of who's in
+   COLOUR fairway green field, white sheet, rooster red, yolk gold
+   TYPE Urbanist throughout
+   LAYOUT laptop: event details band, then sign-up form beside the player list; phone: stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1511);--ink:light-dark(#10201a,#e8f1ec);--mute:light-dark(#53665d,#9bb0a6);--green:#0f5b3a;--green2:light-dark(#2f8a5c,#45b07a);--red:light-dark(#d93a24,#ff6a52);--gold:#f2b51d;--line:light-dark(#dbe5e0,#24362e);--panel:light-dark(#f1f6f3,#12211a)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Urbanist,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{letter-spacing:-.02em;line-height:1.1;margin:0;text-wrap:balance}
+button,input,select,textarea{font-family:inherit}
+a{color:inherit}
+.top{background:var(--green);color:#fff;padding:14px max(5vw,16px) 64px;background-image:repeating-linear-gradient(100deg,#ffffff00 0 90px,#ffffff0b 90px 180px)}
+.bar{max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:22px;color:#fff;text-decoration:none}
+.logo svg{width:38px;height:38px}
+.bar .grow{flex:1}
+.hero{max-width:1100px;margin:22px auto 0;display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap}
+.hero h1{font-size:clamp(32px,5.5vw,52px);font-weight:800}
+.hero p{margin:6px 0 0;color:#d7ece0;font-size:18px;font-weight:500}
+.hero .txt{flex:1 1 320px}
+.cal{flex:none;width:104px;border-radius:16px;overflow:hidden;background:#fff;color:#10201a;text-align:center;box-shadow:0 10px 24px #00000035}
+.cal b{display:block;background:var(--red);color:#fff;font-size:15px;padding:5px 0;font-weight:700}
+.cal span{display:block;font-size:48px;font-weight:800;line-height:1.1;padding-top:4px}
+.cal i{display:block;font-style:normal;font-size:14px;font-weight:700;color:#53665d;padding-bottom:8px}
+.cal.sm{width:68px;border-radius:12px;box-shadow:none;border:1px solid var(--line)}
+.cal.sm b{font-size:12px;padding:3px 0}.cal.sm span{font-size:28px}.cal.sm i{font-size:12px;padding-bottom:5px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.chip{font-size:14px;font-weight:700;padding:4px 12px;border-radius:14px;background:#ffffff22;color:#fff}
+.card .chip{background:var(--panel);color:var(--ink)}
+.wrap{max-width:1100px;margin:-40px auto 0;padding:0 max(5vw,16px) 48px;display:grid;gap:20px}
+@media(min-width:880px){.wrap.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.full{grid-column:1/-1}}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 2px 0 var(--line)}
+h2{font-size:26px;font-weight:700;margin-bottom:12px}
+h3{font-size:19px;font-weight:700}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:700 16px Urbanist,sans-serif;min-height:44px;padding:0 16px;border-radius:12px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;text-decoration:none}
+.btn:hover{border-color:var(--green2)}
+.btn.gold{background:var(--gold);color:#10201a;border-color:var(--gold)}
+.btn.pri{background:var(--green);color:#fff;border-color:var(--green)}
+.btn.warn{background:var(--red);color:#fff;border-color:var(--red)}
+.btn.ghost{background:none;border-color:#ffffff77;color:#fff}
+.btn.sm{min-height:38px;font-size:15px;padding:0 12px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.note{font-size:14px;color:var(--mute);margin:10px 0 0}
+.banner{max-width:1100px;margin:0 auto 14px;padding:10px 14px;border-radius:12px;background:#fff3cf;color:#5c4300;font-size:15px;font-weight:600}
+.meter{margin-top:4px}
+.meter .track{height:12px;border-radius:6px;background:var(--line);overflow:hidden}
+.meter .fill{height:100%;background:var(--green2);border-radius:6px}
+.meter .fill.full{background:var(--red)}
+.meter .lab{display:flex;justify-content:space-between;font-size:15px;font-weight:700;margin-bottom:6px;gap:10px}
+.status{display:inline-block;font-size:13px;font-weight:700;padding:3px 10px;border-radius:10px;background:#e6f2eb;color:var(--green)}
+.status.closed{background:#fde3df;color:#9b2414}
+.status.full{background:#fdf0cc;color:#7a5a00}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px;margin:14px 0 6px}
+.facts div{background:var(--panel);border-radius:12px;padding:10px 12px}
+.facts b{display:block;font-size:13px;color:var(--mute);font-weight:600}
+.facts span{font-weight:700;font-size:17px}
+.notes{white-space:pre-wrap;margin:12px 0 0;font-size:16px}
+form{display:grid;gap:12px}
+label{display:block;font-size:14px;color:var(--mute);font-weight:600;margin-bottom:3px}
+.req{color:var(--red)}
+input[type=text],input[type=number],input[type=date],input[type=time],select,textarea{font:500 16px Urbanist,sans-serif;width:100%;min-height:46px;padding:9px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
+textarea{min-height:90px;resize:vertical}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px}
+.gpick{display:flex;flex-wrap:wrap;gap:8px}
+.gpick label{display:flex;align-items:center;gap:8px;margin:0;padding:0 12px;min-height:42px;border-radius:21px;border:1.5px solid var(--line);color:var(--ink);font-size:15px;cursor:pointer}
+.gpick label:has(input:checked){border-color:var(--green);background:var(--green);color:#fff}
+.gpick input{position:absolute;opacity:0;pointer-events:none}
+.gpick label:has(input:focus-visible){outline:3px solid var(--gold);outline-offset:2px}
+.err{color:var(--red);font-weight:700;font-size:15px;min-height:1.4em;margin:0}
+.ok{color:var(--green2);font-weight:700;font-size:15px;margin:0}
+.plist{list-style:none;padding:0;margin:0;counter-reset:p}
+.plist li{display:grid;grid-template-columns:2em minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.plist li::before{counter-increment:p;content:counter(p);font-weight:800;color:var(--mute);text-align:right}
+.plist .nm{font-weight:700;font-size:17px}
+.plist .sub{display:block;font-size:14px;color:var(--mute)}
+.plist .me{font-size:12px;font-weight:700;background:var(--gold);color:#10201a;border-radius:8px;padding:1px 7px;margin-left:6px;vertical-align:2px}
+.empty{padding:18px;border:1.5px dashed var(--line);border-radius:14px;color:var(--mute);text-align:center}
+.share{display:flex;gap:8px;flex-wrap:wrap}
+.share input{flex:1 1 240px;min-height:44px;padding:0 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);font:500 15px Urbanist,sans-serif}
+.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px;margin-top:12px}
+.group{background:var(--panel);border-radius:14px;padding:12px 14px}
+.group h3{font-size:16px;margin-bottom:6px}
+.group ol{margin:0;padding-left:18px}
+.group small{color:var(--mute)}
+.elist{display:grid;gap:12px}
+.ev{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start;padding:16px;border:1px solid var(--line);border-radius:16px}
+.ev h3 a{text-decoration:none}
+.ev h3 a:hover{text-decoration:underline}
+.ev .meta{color:var(--mute);font-size:15px;margin:2px 0 8px}
+.ev .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.ev .chips{margin-top:8px}
+.sample{font-size:12px;font-weight:700;color:var(--mute);border:1px solid var(--line);border-radius:8px;padding:1px 6px;margin-left:6px;vertical-align:3px}
+details.past summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+ <symbol id="mk" viewBox="0 0 200 200">
+  <circle cx="80" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="100" cy="40" r="16" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="120" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="100" cy="110" r="62" fill="#fff" stroke="#10201a" stroke-width="5"/>
+  <g id="dm" fill="#cfd9d4"></g>
+  <path d="M157 99L188 110L157 121Z" fill="#f2b51d" stroke="#10201a" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M154 126C166 130 166 150 155 150C148 147 148 132 154 126Z" fill="#d93a24" stroke="#10201a" stroke-width="4"/>
+  <circle cx="134" cy="94" r="8" fill="#10201a"/><circle cx="136.5" cy="91.5" r="2.5" fill="#fff"/>
+  <path d="M120 80Q132 72 146 78" fill="none" stroke="#10201a" stroke-width="4.5" stroke-linecap="round"/>
+ </symbol>
+</defs></svg>
+
+<header class="top">
+  <div class="bar">
+    <a class="logo" href="#events"><svg aria-hidden="true"><use href="#mk"/></svg><span>CockFighting</span></a>
+    <span class="grow"></span>
+    <a class="btn gold sm" href="#new" id="newbtn" hidden>Create event</a>
+  </div>
+  <div id="banner"></div>
+  <div class="hero" id="hero"><div class="txt"><h1>Events</h1><p>Loading events…</p></div></div>
+</header>
+
+<main id="view"></main>
+
+<script src="events.js"></script>
+</body>
+</html>
