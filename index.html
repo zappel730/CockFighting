@@ -3,286 +3,322 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Golf Side Games</title>
-<meta name="claude:search" content="A phone-friendly golf side-game tracker prototype. Players enter scores hole by hole and the page works out Skins, Nassau and Birdie bets live, then shows who pays whom. It looks like a classic paper scorecard under a fairway-green header. Also known as a golf betting calculator or skins game app.">
+<title>CockFighting – Golf side games, settled</title>
+<meta name="claude:search" content="Home page for a golf side-game app for groups of friends and golf clubs. It explains how players set up skins, Nassau, wolf, nines, Vegas, Scotch and other betting games, enter scores and see who owes whom, and how clubs run member games and event sign-ups. It has a phone mock-up on a striped fairway hero, game cards, a club dashboard preview and an early access sign-up. Also known as a landing page or marketing site.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-/* VOICE everyday tool used on the course, quick and clear
-   IDEA the paper scorecard and the clubhouse settle-up slip
-   PICTURE the live hole card with big scores, the ledger, and the full scorecard
-   COLOUR fairway green field, white card, flag red accent
-   TYPE Barlow Condensed for numbers and titles + Inter
-   LAYOUT laptop: hole card left, ledger right, scorecard full width; phone: stacked */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1612);--ink:light-dark(#10201a,#e8f1ec);--mute:light-dark(#5b6d65,#93a89e);--green:light-dark(#0f5b3a,#12452f);--green2:light-dark(#2f8a5c,#3fa572);--red:light-dark(#d93a24,#ff6a52);--line:light-dark(#d9e3de,#25382f);--panel:light-dark(#f4f8f6,#13211b)}
+/* VOICE confident golf trash talk, polished enough for a club manager
+   IDEA a freshly mowed fairway with the app held up on it
+   PICTURE phone showing a live round and the settle-up list, on mowing stripes
+   COLOUR fairway green, white, rooster red, yolk gold
+   TYPE Urbanist throughout
+   LAYOUT laptop: headline left, phone right on the stripes; phone: headline, phone, buttons */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1511);--ink:light-dark(#10201a,#e8f1ec);--mute:light-dark(#53665d,#9bb0a6);--green:#0f5b3a;--green2:#2f8a5c;--red:#d93a24;--gold:#f2b51d;--line:light-dark(#dbe5e0,#24362e);--panel:light-dark(#f1f6f3,#12211a)}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,.num{font-family:"Barlow Condensed",Inter,sans-serif}
-.top{background:var(--green);color:#fff;padding:28px max(5vw,16px) 64px}
-.top h1{font-size:clamp(34px,6vw,48px);line-height:1.05;letter-spacing:-.01em;margin:0;font-weight:700;text-wrap:balance}
-.top p{margin:6px 0 0;color:#cfe6d9;max-width:62ch}
-.wrap{max-width:1240px;margin:-44px auto 0;padding:0 max(5vw,16px) 48px;display:grid;gap:20px}
-@media(min-width:900px){.wrap{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}.full{grid-column:1/-1}}
-.card{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:0 2px 0 var(--line)}
-h2{font-size:26px;line-height:1.1;margin:0 0 12px;font-weight:600}
-.holehead{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.holehead .num{font-size:52px;font-weight:700;line-height:1}
-.holehead small{display:block;color:var(--mute);font:500 15px Inter,sans-serif}
-.btn{font:600 16px Inter,sans-serif;min-height:44px;min-width:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
-.btn:hover{border-color:var(--green2)}
-.btn:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--green2);outline-offset:2px}
-.btn.pri{background:var(--green);color:#fff;border-color:var(--green)}
-.btn.warn{background:var(--red);color:#fff;border-color:var(--red)}
-.strip{display:flex;gap:4px;overflow-x:auto;padding:12px 0 4px}
-.strip button{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:none;color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}
-.strip button.done{background:var(--panel)}
-.strip button.cur{background:var(--green);color:#fff;border-color:var(--green)}
-.prow{display:grid;grid-template-columns:minmax(0,1fr) 44px 64px 44px;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
-.prow .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.prow .tag{display:block;font-size:13px;color:var(--mute);font-weight:500}
-.prow .tag.b{color:var(--green2)}
-.prow .sc{font:700 40px/1 "Barlow Condensed",sans-serif;text-align:center}
-.prow .sc.empty{color:var(--line)}
-.note{font-size:14px;color:var(--mute);margin:12px 0 0}
-.led{display:grid;grid-template-columns:minmax(4em,7em) minmax(0,1fr) 5.5em;align-items:center;gap:10px;padding:7px 0}
-.led .bar{position:relative;height:22px}
-.led .bar::before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;border-left:1px solid var(--mute)}
-.led .fill{position:absolute;top:0;bottom:0;border-radius:3px}
-.led .amt{font:700 24px "Barlow Condensed",sans-serif;text-align:right;white-space:nowrap}
-.pos{color:var(--green2)}.neg{color:var(--red)}
-.pay{list-style:none;padding:0;margin:8px 0 0}
-.pay li{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;background:var(--panel);border-radius:10px;margin-bottom:6px}
-.pay b{white-space:nowrap}
-.sub{font:600 15px Inter,sans-serif;margin:18px 0 4px}
-.why{font-size:14px;color:var(--mute);margin:0;padding-left:18px}
-.why li{margin:2px 0}
+html{scroll-padding-top:80px;scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font:17px/1.6 Urbanist,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+h1,h2,h3{line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-size:clamp(32px,4.4vw,48px);font-weight:700}
+h3{font-size:22px;font-weight:700}
+.in{max-width:1240px;margin:0 auto;padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.band{padding-block:clamp(48px,7vw,96px)}
+.lede{font-size:19px;color:var(--mute);max-width:56ch;margin:14px 0 0}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 22px;border-radius:24px;font:700 17px Urbanist,sans-serif;text-decoration:none;border:2px solid transparent;cursor:pointer}
+.btn.gold{background:var(--gold);color:#10201a}
+.btn.ghost{border-color:#ffffff88;color:#fff}
+.btn.green{background:var(--green);color:#fff}
+.btn:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+
+nav{position:sticky;top:0;z-index:5;background:var(--green);color:#fff;border-bottom:1px solid #ffffff22}
+nav .in{display:flex;align-items:center;gap:24px;min-height:68px}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:700;font-size:24px;letter-spacing:-.01em;color:#fff}
+.logo svg{width:40px;height:40px}
+nav ul{display:flex;gap:22px;list-style:none;margin:0 0 0 auto;padding:0}
+nav ul a{text-decoration:none;font-weight:600;color:#d7ece0}
+nav ul a:hover{color:#fff}
+nav .btn{min-height:42px;padding:0 18px;font-size:16px}
+@media(max-width:780px){nav ul{display:none}nav .btn{margin-left:auto}}
+
+.hero{background:var(--green);color:#fff;background-image:repeating-linear-gradient(100deg,#ffffff00 0 90px,#ffffff0d 90px 180px);overflow:hidden}
+.hero .in{display:grid;gap:36px;align-items:center;padding-block:clamp(40px,6vw,84px) 0}
+@media(min-width:880px){.hero .in{grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr)}}
+.hero h1{font-size:clamp(42px,6.4vw,74px);font-weight:800}
+.hero h1 span{color:var(--gold)}
+.hero .lede{color:#d7ece0}
+.ctas{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.trust{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:26px;color:#d7ece0;font-weight:600;font-size:16px}
+.trust span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--gold);margin-right:8px;vertical-align:2px}
+.stage{display:flex;justify-content:center;align-items:flex-end;position:relative;min-height:520px}
+.flag{position:absolute;right:-20px;bottom:0;width:120px;height:300px}
+
+.phone{width:300px;background:#0d1511;border-radius:44px;padding:12px;box-shadow:0 30px 60px #00000055;position:relative;z-index:1;margin-bottom:-60px}
+.screen{background:#fff;color:#10201a;border-radius:34px;overflow:hidden;min-height:600px}
+.sbar{display:flex;justify-content:space-between;font-size:13px;font-weight:700;padding:12px 22px 4px}
+.app{padding:6px 16px 18px}
+.app .hd{display:flex;align-items:center;justify-content:space-between}
+.app .hd b{font-size:26px;letter-spacing:-.02em}
+.app .hd small{display:block;color:#5b6d65;font-size:13px;font-weight:600}
+.pill{background:#e6f2eb;color:var(--green);font-weight:700;font-size:13px;padding:4px 10px;border-radius:12px}
+.rows{margin-top:10px}
+.pr{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #e3ebe7}
+.pr .n{font-weight:700}.pr .t{display:block;font-size:12px;color:#5b6d65;font-weight:600}
+.pr .s{font-size:26px;font-weight:800;width:34px;text-align:center}
+.pr .m{font-weight:800;font-size:16px;width:52px;text-align:right}
+.up{color:var(--green2)}.dn{color:var(--red)}
+.bd{display:inline-grid;place-items:center;width:34px;height:34px;border:2px solid var(--green2);border-radius:50%}
+.settle{margin-top:12px;background:#f1f6f3;border-radius:16px;padding:12px}
+.settle b{font-size:14px}
+.settle div{display:flex;justify-content:space-between;font-size:14px;font-weight:600;padding:5px 0}
+.toast{position:absolute;left:50%;top:-58px;transform:translateX(-50%);white-space:nowrap;background:#fff;color:#10201a;border-radius:16px;padding:10px 14px;font-weight:700;font-size:15px;box-shadow:0 12px 28px #00000040;display:flex;gap:10px;align-items:center;z-index:2}
+.toast i{font-style:normal;background:var(--red);color:#fff;border-radius:10px;padding:2px 8px;font-size:13px}
+.stage{padding-top:70px}
+@media(prefers-reduced-motion:no-preference){.toast{animation:pop 4s ease-in-out infinite}@keyframes pop{0%,15%{opacity:0}25%,80%{opacity:1}100%{opacity:0}}}
+
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:28px;margin-top:40px}
+.step svg{width:100%;height:150px;background:var(--panel);border-radius:18px;margin-bottom:16px}
+.step p{color:var(--mute);margin:8px 0 0}
+
+.games{background:var(--panel)}
+.gg{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:16px;margin-top:36px}
+.game{background:var(--bg);border:1px solid var(--line);border-radius:18px;padding:22px}
+.game .tag{display:inline-block;font-size:13px;font-weight:700;padding:3px 10px;border-radius:10px;background:#e6f2eb;color:var(--green);margin-bottom:12px}
+.game .tag.soon{background:#fdf0cc;color:#7a5a00}
+.game p{color:var(--mute);margin:8px 0 0;font-size:16px}
+
+.clubs .in{display:grid;gap:40px;align-items:center}
+@media(min-width:900px){.clubs .in{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr)}}
+.ticks{list-style:none;padding:0;margin:22px 0 28px}
+.ticks li{padding:8px 0 8px 32px;position:relative;font-weight:500}
+.ticks li::before{content:"";position:absolute;left:0;top:13px;width:18px;height:10px;border-left:3px solid var(--green2);border-bottom:3px solid var(--green2);transform:rotate(-45deg)}
+.dash{border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--bg);box-shadow:0 18px 40px #0f5b3a1f}
+.dash .bar{background:var(--green);color:#fff;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;font-weight:700;gap:10px;flex-wrap:wrap}
+.dash .bar span{font-weight:500;color:#d7ece0;font-size:15px}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line)}
+.kpis div{padding:14px 18px}
+.kpis b{display:block;font-size:30px;font-weight:800;letter-spacing:-.02em}
+.kpis span{font-size:14px;color:var(--mute)}
 .scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th,td{text-align:center;padding:6px 4px;border-bottom:1px solid var(--line);min-width:30px;white-space:nowrap}
-th:first-child,td:first-child{text-align:left;padding-left:0;min-width:70px;max-width:9em;overflow:hidden;text-overflow:ellipsis}
-thead th{font:600 13px Inter,sans-serif;color:var(--mute)}
-tr.par td{color:var(--mute);font-size:14px}
-td.tot{font-weight:700;background:var(--panel)}
-td .bd{display:inline-block;width:26px;height:26px;line-height:24px;border:1.5px solid var(--green2);border-radius:50%}
-td .bo{display:inline-block;width:26px;height:26px;line-height:24px;border:1.5px solid var(--mute);border-radius:3px}
-td.skin{box-shadow:inset 0 -3px 0 var(--red)}
-.key{font-size:13px;color:var(--mute);margin-top:8px}
-details.more summary{font:600 15px Inter,sans-serif;margin-top:12px}
-#setup summary{cursor:pointer;font:600 22px "Barlow Condensed",sans-serif;min-height:44px;display:flex;align-items:center}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(12em,1fr));gap:14px;margin-top:10px}
-fieldset{border:1px solid var(--line);border-radius:10px;padding:12px}
-legend{font-weight:600;padding:0 4px}
-label{display:block;font-size:14px;color:var(--mute);margin:6px 0 2px}
-input[type=text],input[type=number]{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-.chk{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px;min-height:36px}
-.chk input{width:20px;height:20px;accent-color:var(--green)}
-.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center}
-@media(prefers-reduced-motion:no-preference){.led .fill{transition:width .4s ease,left .4s ease}}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:10px 18px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
+.sample{font-size:13px;color:var(--mute);padding:10px 18px}
+
+.money{background:var(--ink);color:var(--bg)}
+.money .in{display:grid;gap:30px;align-items:center}
+@media(min-width:880px){.money .in{grid-template-columns:auto minmax(0,1fr)}}
+.money svg{width:150px;height:150px}
+.money .lede{color:color-mix(in srgb,var(--bg) 75%,transparent)}
+
+.join .box{background:var(--green);color:#fff;border-radius:28px;padding:clamp(28px,5vw,56px);display:grid;gap:28px;align-items:center;background-image:repeating-linear-gradient(100deg,#ffffff00 0 90px,#ffffff0d 90px 180px)}
+@media(min-width:880px){.join .box{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.join .lede{color:#d7ece0}
+form{display:grid;gap:12px}
+form label{font-weight:600;font-size:15px;color:#d7ece0}
+form input,form select{width:100%;min-height:50px;border-radius:14px;border:0;padding:0 16px;font:500 17px Urbanist,sans-serif;background:#fff;color:#10201a;margin-top:4px}
+.seg{display:flex;gap:8px;flex-wrap:wrap}
+.seg label{flex:1;min-width:9em;display:flex;gap:8px;align-items:center;background:#ffffff1a;border-radius:14px;padding:0 14px;min-height:50px;cursor:pointer;color:#fff}
+.seg input{width:20px;min-height:0;height:20px;margin:0;accent-color:var(--gold)}
+#done{font-weight:700;color:var(--gold);min-height:1.6em;margin:0}
+
+footer{border-top:1px solid var(--line);padding-block:36px;color:var(--mute);font-size:15px}
+footer .in{display:grid;gap:20px}
+@media(min-width:780px){footer .in{grid-template-columns:auto 1fr auto;align-items:start}}
+footer .logo{color:var(--ink);font-size:20px}
+footer .logo svg{width:32px;height:32px}
+footer ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px 20px}
+footer p{margin:0;max-width:60ch}
 </style>
 </head>
 <body>
-<header class="top">
-  <h1>Saturday skins &amp; Nassau</h1>
-  <p>Enter scores hole by hole. The bets settle themselves. No money moves through the app; it just tells everyone who owes whom.</p>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+ <symbol id="mk" viewBox="0 0 200 200">
+  <circle cx="80" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="100" cy="40" r="16" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="120" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="100" cy="110" r="62" fill="#fff" stroke="#10201a" stroke-width="5"/>
+  <g id="dm" fill="#cfd9d4"></g>
+  <path d="M157 99L188 110L157 121Z" fill="#f2b51d" stroke="#10201a" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M154 126C166 130 166 150 155 150C148 147 148 132 154 126Z" fill="#d93a24" stroke="#10201a" stroke-width="4"/>
+  <circle cx="134" cy="94" r="8" fill="#10201a"/><circle cx="136.5" cy="91.5" r="2.5" fill="#fff"/>
+  <path d="M120 80Q132 72 146 78" fill="none" stroke="#10201a" stroke-width="4.5" stroke-linecap="round"/>
+ </symbol>
+</defs></svg>
+
+<nav aria-label="Main">
+  <div class="in">
+    <a class="logo" href="#top"><svg aria-hidden="true"><use href="#mk"/></svg><span data-brand>CockFighting</span></a>
+    <ul><li><a href="#how">How it works</a></li><li><a href="#games">Games</a></li><li><a href="#clubs">For clubs</a></li><li><a href="events/">Events</a></li></ul>
+    <a class="btn gold" href="#join">Get early access</a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="in">
+    <div>
+      <h1>Every side game. <span>Zero napkin math.</span></h1>
+      <p class="lede">Set up skins, Nassau and birdie bets before you tee off. Punch in scores as you play. When you walk off 18, everyone already knows exactly who owes whom.</p>
+      <div class="ctas"><a class="btn gold" href="#join">Get early access</a><a class="btn ghost" href="app/">Try the live demo</a></div>
+      <div class="trust"><span>Free for players</span><span>Works on any phone</span><span>We never touch your money</span></div>
+    </div>
+    <div class="stage">
+      <svg class="flag" viewBox="0 0 120 300" aria-hidden="true"><line x1="20" y1="20" x2="20" y2="300" stroke="#fff" stroke-width="5"/><path d="M22 22L100 44L22 70Z" fill="#d93a24"/></svg>
+      <div class="phone" role="img" aria-label="The app on a phone, showing hole 14 scores and who pays whom">
+        <div class="toast"><svg width="28" height="28" aria-hidden="true"><use href="#mk"/></svg>Raj wins 3 skins <i>+$18</i></div>
+        <div class="screen">
+          <div class="sbar"><span>9:41</span><span>●●● 100%</span></div>
+          <div class="app">
+            <div class="hd"><div><b>Hole 14</b><small>Par 4 · Saturday Nassau</small></div><span class="pill">Live</span></div>
+            <div class="rows">
+              <div class="pr"><div><span class="n">Raj</span><span class="t">Birdie, 3 skins</span></div><span class="s"><span class="bd">3</span></span><span class="m up">+$31</span></div>
+              <div class="pr"><div><span class="n">Lee</span><span class="t">Par</span></div><span class="s">4</span><span class="m up">+$9</span></div>
+              <div class="pr"><div><span class="n">Dana</span><span class="t">Bogey</span></div><span class="s">5</span><span class="m dn">−$14</span></div>
+              <div class="pr"><div><span class="n">Tom</span><span class="t">Par</span></div><span class="s">4</span><span class="m dn">−$26</span></div>
+            </div>
+            <div class="settle"><b>Settle up</b><div><span>Tom pays Raj</span><span>$26</span></div><div><span>Dana pays Raj</span><span>$5</span></div><div><span>Dana pays Lee</span><span>$9</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 </header>
 
-<main class="wrap">
-  <section class="card" aria-labelledby="hh">
-    <div class="holehead">
-      <button class="btn" id="prev" aria-label="Previous hole">&#8592;</button>
-      <div style="text-align:center"><div class="num" id="hh">Hole 12</div><small id="hpar">Par 3</small></div>
-      <button class="btn" id="next" aria-label="Next hole">&#8594;</button>
+<section class="band" id="how">
+  <div class="in">
+    <h2>Tee it up in under a minute</h2>
+    <p class="lede">No spreadsheets, no arguing in the parking lot.</p>
+    <div class="steps">
+      <div class="step">
+        <svg viewBox="0 0 300 150" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><g font-family="Urbanist" font-weight="700" font-size="15">
+          <rect x="70" y="22" width="160" height="34" rx="17" fill="#0f5b3a"/><text x="150" y="44" fill="#fff" text-anchor="middle">Skins · $2</text>
+          <rect x="70" y="62" width="160" height="34" rx="17" fill="#0f5b3a"/><text x="150" y="84" fill="#fff" text-anchor="middle">Nassau · $5</text>
+          <rect x="70" y="102" width="160" height="34" rx="17" fill="none" stroke="#2f8a5c" stroke-width="2" stroke-dasharray="5 5"/><text x="150" y="124" fill="#2f8a5c" text-anchor="middle">+ Add a game</text></g></svg>
+        <h3>Pick your games</h3><p>Choose the bets and the stakes. Invite your group with a link, so nobody downloads anything to join.</p>
+      </div>
+      <div class="step">
+        <svg viewBox="0 0 300 150" aria-hidden="true"><g font-family="Urbanist" font-weight="800">
+          <circle cx="90" cy="75" r="24" fill="#fff" stroke="#10201a" stroke-width="3"/><text x="90" y="85" font-size="28" text-anchor="middle" fill="#10201a">−</text>
+          <text x="150" y="92" font-size="52" text-anchor="middle" fill="#0f5b3a">4</text>
+          <circle cx="210" cy="75" r="24" fill="#0f5b3a"/><text x="210" y="85" font-size="28" text-anchor="middle" fill="#fff">+</text></g></svg>
+        <h3>Tap in scores</h3><p>Big buttons, one hole at a time. Anyone in the group can enter scores, and everyone sees them live.</p>
+      </div>
+      <div class="step">
+        <svg viewBox="0 0 300 150" aria-hidden="true"><g font-family="Urbanist" font-weight="700" font-size="15">
+          <rect x="50" y="34" width="200" height="36" rx="10" fill="#fff" stroke="#dbe5e0"/><text x="64" y="57" fill="#10201a">Tom pays Raj</text><text x="236" y="57" fill="#10201a" text-anchor="end">$26</text>
+          <rect x="50" y="80" width="200" height="36" rx="10" fill="#fff" stroke="#dbe5e0"/><text x="64" y="103" fill="#10201a">Dana pays Lee</text><text x="236" y="103" fill="#10201a" text-anchor="end">$9</text></g></svg>
+        <h3>Settle up</h3><p>The fewest payments to square everyone, ready to paste in the group chat. Pay each other however you like.</p>
+      </div>
     </div>
-    <div class="strip" id="strip" aria-label="Jump to hole"></div>
-    <div id="players"></div>
-    <p class="note" id="holenote"></p>
-  </section>
+  </div>
+</section>
 
-  <section class="card" aria-labelledby="lh">
-    <h2 id="lh">Where the money stands</h2>
-    <div id="ledger"></div>
-    <div class="sub">Settle up</div>
-    <ul class="pay" id="pay"></ul>
-    <div class="row"><button class="btn" id="copy">Copy settle-up text</button><span id="copied" class="note" style="margin:0"></span></div>
-    <details class="more"><summary id="whyh">How it adds up</summary><ul class="why" id="why"></ul></details>
-  </section>
+<section class="band games" id="games">
+  <div class="in">
+    <h2>All the games your group already plays</h2>
+    <p class="lede">The rules are built in, from carry-overs and presses to birdie flips and sweeps, with handicaps on every game. The math is never up for debate.</p>
+    <div class="gg">
+      <div class="game"><span class="tag">Ready now</span><h3>Skins</h3><p>Low score wins the hole. Ties carry over and the pot grows. Pay per skin or split a buy-in pot.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Nassau</h3><p>Front nine, back nine and the full 18. Everyone vs everyone or 2 vs 2, with automatic presses.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Wolf</h3><p>A rotating captain picks a partner after the tee shots, or goes lone wolf for double.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Nines</h3><p>Three players split 9 points every hole: 5 for low, 3 for middle, 1 for high.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Vegas</h3><p>Team scores become two-digit numbers. Birdies flip the other side, so swings get big fast.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Scotch</h3><p>Two-man teams play for low ball, low total and closest to the pin. Sweep a hole to double it.</p></div>
+      <div class="game"><span class="tag">Ready now</span><h3>Birdies</h3><p>Everyone pays the player who makes a birdie. Eagles pay more.</p></div>
+      <div class="game"><span class="tag soon">Coming soon</span><h3>Left Right Center</h3><p>Your group’s house game. Tell us how you play it and we’ll build it in.</p></div>
+    </div>
+  </div>
+</section>
 
-  <section class="card full" aria-labelledby="ch">
-    <h2 id="ch">Scorecard</h2>
-    <div class="scroll"><table id="card"></table></div>
-    <p class="key">Circle = birdie or better · Square = bogey or worse · Red underline = won a skin</p>
-  </section>
+<section class="band clubs" id="clubs">
+  <div class="in">
+    <div>
+      <h2>Run the club's games from one screen</h2>
+      <p class="lede">Weekly skins, member-guest side pots and season-long leagues, without the pro shop whiteboard.</p>
+      <ul class="ticks">
+        <li>Shareable sign-up pages with waitlists, and groups balanced by handicap</li>
+        <li>Live leaderboards on the clubhouse TV</li>
+        <li>Pot totals and payouts calculated automatically</li>
+        <li>Season standings and member history</li>
+        <li>Your club's logo and colours on every screen</li>
+      </ul>
+      <div style="display:flex;flex-wrap:wrap;gap:10px"><a class="btn green" href="events/">Create an event</a><a class="btn" style="border-color:var(--line)" href="#join">Book a club demo</a></div>
+    </div>
+    <div class="dash" role="img" aria-label="Club dashboard showing Wednesday skins results">
+      <div class="bar">Wednesday Skins <span>Hole 18 complete</span></div>
+      <div class="kpis"><div><b>48</b><span>Players</span></div><div><b>$480</b><span>Total pot</span></div><div><b>7</b><span>Skins won</span></div></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Player</th><th class="r">Skins</th><th>Holes</th><th class="r">Payout</th></tr></thead>
+        <tbody>
+          <tr><td>M. Alvarez</td><td class="r">2</td><td>4, 11</td><td class="r">$137</td></tr>
+          <tr><td>J. Chen</td><td class="r">2</td><td>7, 16</td><td class="r">$137</td></tr>
+          <tr><td>R. Patel</td><td class="r">1</td><td>2</td><td class="r">$69</td></tr>
+          <tr><td>S. O'Brien</td><td class="r">1</td><td>13</td><td class="r">$69</td></tr>
+          <tr><td>K. Davis</td><td class="r">1</td><td>18</td><td class="r">$68</td></tr>
+        </tbody>
+      </table></div>
+      <div class="sample">Sample data</div>
+    </div>
+  </div>
+</section>
 
-  <section class="card full">
-    <details id="setup">
-      <summary>Game setup</summary>
-      <div class="grid">
-        <fieldset><legend>Players</legend><div id="names"></div></fieldset>
-        <fieldset><legend>Skins</legend>
-          <label class="chk"><input type="checkbox" id="on-skins"> Play skins</label>
-          <label for="st-skins">Dollars per skin, from each player</label><input type="number" id="st-skins" min="0" step="1">
-          <label class="chk"><input type="checkbox" id="carry"> Ties carry over</label>
-        </fieldset>
-        <fieldset><legend>Nassau</legend>
-          <label class="chk"><input type="checkbox" id="on-nassau"> Play Nassau</label>
-          <label for="st-nassau">Dollars per bet (front, back, overall)</label><input type="number" id="st-nassau" min="0" step="1">
-          <p class="note">Everyone plays everyone, match play: most holes won takes each bet.</p>
-        </fieldset>
-        <fieldset><legend>Birdies</legend>
-          <label class="chk"><input type="checkbox" id="on-birdie"> Pay for birdies</label>
-          <label for="st-birdie">Dollars per birdie, from each player</label><input type="number" id="st-birdie" min="0" step="1">
-          <p class="note">An eagle counts as two birdies.</p>
-        </fieldset>
+<section class="band money">
+  <div class="in">
+    <svg viewBox="0 0 150 150" aria-hidden="true"><circle cx="75" cy="75" r="66" fill="none" stroke="#f2b51d" stroke-width="6"/><path d="M45 77L66 98L106 54" fill="none" stroke="#f2b51d" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div>
+      <h2>We keep score. You keep your money.</h2>
+      <p class="lede"><span data-brand>CockFighting</span> never holds, moves or takes a cut of anyone's money. We just do the math. You settle up with cash, Venmo or the next round of drinks.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band join" id="join">
+  <div class="in">
+    <div class="box">
+      <div>
+        <h2>Get in before your foursome does</h2>
+        <p class="lede">We're opening to a small group of players and clubs first. Leave your details and we'll be in touch.</p>
       </div>
-      <div class="row">
-        <button class="btn" id="newround">New round</button>
-        <button class="btn" id="sample">Load sample round</button>
-        <span id="confirm"></span>
-      </div>
-    </details>
-  </section>
-  <p class="note full">This is a prototype with a sample round loaded. Scores are saved on this device only.</p>
-</main>
+      <form id="f" novalidate>
+        <div class="seg" role="radiogroup" aria-label="I am">
+          <label><input type="radio" name="who" value="player" checked> A golfer</label>
+          <label><input type="radio" name="who" value="club"> A golf club</label>
+        </div>
+        <label for="em">Email<input id="em" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+        <label for="cl" id="cll" hidden>Club name<input id="cl" type="text" autocomplete="organization" placeholder="Club name"></label>
+        <button class="btn gold" type="submit">Get early access</button>
+        <p id="done" role="status"></p>
+      </form>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="in">
+    <a class="logo" href="#top"><svg aria-hidden="true"><use href="#mk"/></svg><span data-brand>CockFighting</span></a>
+    <p>A score and side-game tracker. We do not accept, hold or transfer money, and we don't run wagers. Players are responsible for following the laws where they play.</p>
+    <ul><li><a href="#how">How it works</a></li><li><a href="#games">Games</a></li><li><a href="#clubs">For clubs</a></li><li><a href="#join">Contact</a></li></ul>
+  </div>
+</footer>
 
 <script>
 {
-const KEY='sidegames.v1';
-const PAR=[4,5,3,4,4,4,3,5,4,4,4,3,5,4,4,3,4,5];
-const SAMPLE=[[4,5,3,5,4,4,3,6,4,5,4],[5,4,4,4,5,4,3,5,5,4,4],[4,6,3,4,4,5,2,5,4,4,5],[5,5,3,4,3,4,4,5,4,5,4]];
-const pad=a=>Array.from({length:18},(_,i)=>a[i]??null);
-const sample=()=>({names:['Dana','Raj','Tom','Lee'],scores:SAMPLE.map(pad),hole:11,on:{skins:true,nassau:true,birdie:true},st:{skins:2,nassau:5,birdie:1},carry:true});
-const $=id=>document.getElementById(id);
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money=v=>(v<0?'−$':'$')+Math.abs(v).toFixed(Math.abs(v)%1?2:0);
-let S;
-
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
-function done(h){return S.scores.every(r=>r[h]!=null)}
-function label(d){return d<=-3?'Albatross':d==-2?'Eagle':d==-1?'Birdie':d==0?'Par':d==1?'Bogey':d==2?'Double bogey':'+'+d}
-
-function compute(){
-  const n=S.names.length,net=Array(n).fill(0),why=[],skinHoles={};
-  const nm=i=>S.names[i]||('Player '+(i+1));
-  if(S.on.skins){
-    let carry=1;
-    for(let h=0;h<18;h++){
-      if(!done(h))break;
-      const sc=S.scores.map(r=>r[h]),lo=Math.min(...sc),w=sc.map((v,i)=>v==lo?i:-1).filter(i=>i>=0);
-      if(w.length==1){const amt=carry*S.st.skins;net.forEach((_,i)=>net[i]+=i==w[0]?amt*(n-1):-amt);skinHoles[h]=w[0];why.push(`Skins: ${esc(nm(w[0]))} won ${carry>1?carry+' skins':'the skin'} on hole ${h+1} (+${money(amt*(n-1))})`);carry=1}
-      else carry=S.carry?carry+1:1;
-    }
-    if(carry>1)why.push(`Skins: ${carry-1} skin${carry>2?'s':''} carrying over to the next hole`);
-  }
-  if(S.on.nassau){
-    const segs=[['Front 9',0,9],['Back 9',9,18],['Overall',0,18]];
-    for(let a=0;a<n;a++)for(let b=a+1;b<n;b++)for(const [sn,s,e] of segs){
-      let up=0,thru=0,complete=true;
-      for(let h=s;h<e;h++){if(!done(h)){complete=false;continue}thru++;const x=S.scores[a][h],y=S.scores[b][h];up+=x<y?1:x>y?-1:0}
-      if(!thru)continue;
-      const lead=up>0?a:b;
-      if(complete){
-        if(up){net[lead]+=S.st.nassau;net[lead==a?b:a]-=S.st.nassau;why.push(`Nassau ${sn}: ${esc(nm(lead))} beat ${esc(nm(lead==a?b:a))} ${Math.abs(up)} up (+${money(S.st.nassau)})`)}
-        else why.push(`Nassau ${sn}: ${esc(nm(a))} and ${esc(nm(b))} halved, no money`);
-      }else if(sn!='Overall'||s==0&&thru>9) why.push(`Nassau ${sn} (in play): ${up?esc(nm(lead))+' '+Math.abs(up)+' up on '+esc(nm(lead==a?b:a)):esc(nm(a))+' and '+esc(nm(b))+' all square'} through ${thru} holes`);
-    }
-  }
-  if(S.on.birdie){
-    for(let h=0;h<18;h++){if(!done(h))continue;S.scores.forEach((r,i)=>{const d=PAR[h]-r[h];if(d>=1){const amt=d*S.st.birdie;net.forEach((_,j)=>net[j]+=j==i?amt*(n-1):-amt);why.push(`Birdies: ${esc(nm(i))} made ${label(-d).toLowerCase()} on hole ${h+1} (+${money(amt*(n-1))})`)}})}
-  }
-  return {net:net.map(v=>Math.round(v*100)/100),why,skinHoles,nm};
-}
-
-function settle(net){
-  const c=[],d=[],out=[];
-  net.forEach((v,i)=>{if(v>0.004)c.push([i,v]);else if(v<-0.004)d.push([i,-v])});
-  c.sort((x,y)=>y[1]-x[1]);d.sort((x,y)=>y[1]-x[1]);
-  let i=0,j=0;
-  while(i<d.length&&j<c.length){const m=Math.min(d[i][1],c[j][1]);out.push([d[i][0],c[j][0],Math.round(m*100)/100]);d[i][1]-=m;c[j][1]-=m;if(d[i][1]<0.004)i++;if(c[j][1]<0.004)j++}
-  return out;
-}
-
-function renderHole(){
-  const h=S.hole;
-  $('hh').textContent='Hole '+(h+1);
-  $('hpar').textContent='Par '+PAR[h];
-  $('strip').innerHTML=PAR.map((_,i)=>`<button data-h="${i}" class="${i==h?'cur':done(i)?'done':''}" aria-label="Hole ${i+1}">${i+1}</button>`).join('');
-  $('players').innerHTML=S.names.map((n,i)=>{
-    const v=S.scores[i][h],d=v==null?null:v-PAR[h];
-    return `<div class="prow"><div><span class="nm">${esc(n||'Player '+(i+1))}</span><span class="tag ${d!=null&&d<0?'b':''}">${d==null?'No score yet':label(d)}</span></div>
-    <button class="btn" data-p="${i}" data-d="-1" aria-label="One less stroke for ${esc(n)}">−</button>
-    <div class="sc ${v==null?'empty':''}" aria-live="polite">${v??'–'}</div>
-    <button class="btn" data-p="${i}" data-d="1" aria-label="One more stroke for ${esc(n)}">+</button></div>`}).join('');
-  $('holenote').textContent=done(h)?'Hole complete. Tap → for the next one.':'Tap − or + to set each score. The first tap starts at par.';
-  $('strip').querySelector('.cur')?.scrollIntoView({block:'nearest',inline:'center'});
-}
-
-function renderLedger(r){
-  const max=Math.max(1,...r.net.map(Math.abs));
-  $('ledger').innerHTML=r.net.map((v,i)=>{const w=Math.abs(v)/max*50;
-    return `<div class="led"><span>${esc(r.nm(i))}</span><div class="bar"><div class="fill" style="left:${v<0?50-w:50}%;width:${w}%;background:var(${v<0?'--red':'--green2'})"></div></div><span class="amt ${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${money(v)}</span></div>`}).join('');
-  const p=settle(r.net);
-  $('pay').innerHTML=p.length?p.map(([a,b,m])=>`<li><span>${esc(r.nm(a))} pays ${esc(r.nm(b))}</span><b>${money(m)}</b></li>`).join(''):'<li>Everyone is even so far.</li>';
-  $('whyh').textContent=`How it adds up (${r.why.length} items)`;
-  $('why').innerHTML=r.why.length?r.why.map(w=>`<li>${w}</li>`).join(''):'<li>No bets decided yet.</li>';
-  return p;
-}
-
-function renderCard(r){
-  const sum=(row,s,e)=>{let t=0;for(let h=s;h<e;h++){if(row[h]==null)return t||'';t+=row[h]}return t};
-  const cell=(row,h)=>{const v=row[h];if(v==null)return'';const d=v-PAR[h];return d<0?`<span class="bd">${v}</span>`:d>0?`<span class="bo">${v}</span>`:v};
-  const cols=(fn,s,e)=>Array.from({length:e-s},(_,k)=>fn(s+k)).join('');
-  let html=`<thead><tr><th>Hole</th>${cols(h=>`<th>${h+1}</th>`,0,9)}<th>Out</th>${cols(h=>`<th>${h+1}</th>`,9,18)}<th>In</th><th>Tot</th></tr></thead><tbody>`;
-  html+=`<tr class="par"><td>Par</td>${cols(h=>`<td>${PAR[h]}</td>`,0,9)}<td class="tot">36</td>${cols(h=>`<td>${PAR[h]}</td>`,9,18)}<td class="tot">36</td><td class="tot">72</td></tr>`;
-  S.scores.forEach((row,i)=>{const td=h=>`<td class="${r.skinHoles[h]===i?'skin':''}">${cell(row,h)}</td>`;
-    html+=`<tr><td>${esc(r.nm(i))}</td>${cols(td,0,9)}<td class="tot">${sum(row,0,9)}</td>${cols(td,9,18)}<td class="tot">${sum(row,9,18)}</td><td class="tot">${row.every(v=>v!=null)?row.reduce((a,b)=>a+b,0):''}</td></tr>`});
-  $('card').innerHTML=html+'</tbody>';
-}
-
-let last=[];
-function render(){const r=compute();renderHole();last=[r,renderLedger(r)];renderCard(r);save()}
-
-function renderSetup(){
-  $('names').innerHTML=S.names.map((n,i)=>`<label for="nm${i}">Player ${i+1}</label><input type="text" id="nm${i}" data-n="${i}" value="${esc(n)}" maxlength="20">`).join('');
-  for(const k of ['skins','nassau','birdie']){$('on-'+k).checked=S.on[k];$('st-'+k).value=S.st[k]}
-  $('carry').checked=S.carry;
-}
-
-function start(data){
-  S=data&&data.scores?data:null;
-  if(!S){try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){S=null}}
-  if(!S||!Array.isArray(S.scores))S=sample();
-  window.claude?.hot?.snapshot?.(()=>S);
-  renderSetup();render();
-}
-
-$('players').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;
-  const i=+b.dataset.p,h=S.hole,v=S.scores[i][h];
-  S.scores[i][h]=v==null?PAR[h]:Math.min(15,Math.max(1,v+ +b.dataset.d));render()});
-$('strip').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(b){S.hole=+b.dataset.h;render()}});
-$('prev').onclick=()=>{S.hole=(S.hole+17)%18;render()};
-$('next').onclick=()=>{S.hole=(S.hole+1)%18;render()};
-$('names').addEventListener('input',e=>{const t=e.target;if(t.dataset.n!=null){S.names[+t.dataset.n]=t.value;render()}});
-for(const k of ['skins','nassau','birdie']){
-  $('on-'+k).onchange=e=>{S.on[k]=e.target.checked;render()};
-  $('st-'+k).oninput=e=>{S.st[k]=Math.max(0,+e.target.value||0);render()};
-}
-$('carry').onchange=e=>{S.carry=e.target.checked;render()};
-function ask(text,fn){
-  $('confirm').innerHTML=`<span class="note" style="margin:0 8px 0 0">${text}</span><button class="btn warn" id="yes">Yes</button> <button class="btn" id="no">Cancel</button>`;
-  $('yes').onclick=()=>{fn();$('confirm').innerHTML=''};$('no').onclick=()=>{$('confirm').innerHTML=''};
-}
-$('newround').onclick=()=>ask('Clear all scores?',()=>{S.scores=S.names.map(()=>pad([]));S.hole=0;render()});
-$('sample').onclick=()=>ask('Replace this round with the sample?',()=>{S=sample();renderSetup();render()});
-$('copy').onclick=async()=>{
-  const [r,p]=last;
-  const txt='Settle up:\n'+(p.length?p.map(([a,b,m])=>`${r.nm(a)} pays ${r.nm(b)} ${money(m)}`).join('\n'):'Everyone is even.');
-  try{await navigator.clipboard.writeText(txt);$('copied').textContent='Copied.'}catch(e){$('copied').textContent='Copy was blocked by the browser.'}
-};
-
-window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+const BRAND='CockFighting';
+document.querySelectorAll('[data-brand]').forEach(el=>el.textContent=BRAND);
+const ns='http://www.w3.org/2000/svg',g=document.getElementById('dm');
+for(let y=48,row=0;y<=172;y+=12.2,row++)for(let x=38+(row%2?7:0);x<=162;x+=14){
+  if((x-100)**2+(y-110)**2<52**2&&(x-134)**2+(y-94)**2>15**2&&!(y<86&&x>114)){const c=document.createElementNS(ns,'circle');c.setAttribute('cx',x);c.setAttribute('cy',y.toFixed(1));c.setAttribute('r',3.6);g.appendChild(c)}}
+const f=document.getElementById('f'),cl=document.getElementById('cll'),done=document.getElementById('done');
+f.addEventListener('change',()=>{cl.hidden=f.who.value!='club'});
+f.addEventListener('submit',e=>{e.preventDefault();
+  const em=document.getElementById('em').value.trim();
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){done.textContent='Please enter a valid email.';return}
+  done.textContent='Thanks! (Demo only: this form isn’t connected to a mailing list yet.)';
+});
 }
 </script>
 </body>

@@ -1,7 +1,10 @@
 /* Event sign-up pages: organizers create events and share a link; golfers sign up.
    Data lives in the artifact's shared db when available, otherwise on this device only. */
 {
-const SHARE_BASE = 'https://claude.ai/artifact/BmZsf1AXfgj2zDA7XMpNu4';
+// On the real website, links point at this page; inside the Claude preview, at the artifact.
+const SHARE_BASE = window.self === window.top && location.protocol.startsWith('http')
+  ? location.origin + location.pathname
+  : 'https://claude.ai/artifact/BmZsf1AXfgj2zDA7XMpNu4';
 const GAMES = [['skins', 'Skins'], ['nassau', 'Nassau'], ['wolf', 'Wolf'], ['nines', 'Nines'], ['vegas', 'Vegas'], ['scotch', 'Scotch'], ['birdies', 'Birdies'], ['lrc', 'Left Right Center']];
 const GNAME = Object.fromEntries(GAMES);
 const $ = id => document.getElementById(id);
