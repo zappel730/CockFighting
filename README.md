@@ -15,3 +15,12 @@ Golf side-game tracker for players and golf clubs. The app never holds or moves 
 
 The site is plain HTML, CSS and JavaScript with no build step, so any static host can serve the repository as is.
 On Vercel: import the repository, choose the "Other" framework preset, and deploy. Every push to `main` redeploys.
+
+## Database (Supabase)
+
+Event sign-ups on the live site are stored in Supabase.
+
+- `supabase/schema.sql` creates the tables and access rules. Paste it into the Supabase SQL Editor and run it. It is safe to run again.
+- `events/config.js` holds the Project URL and the publishable key. Both are meant to be public.
+- Never commit the secret / service_role key or the database password.
+- Golfers sign up without an account. Organizers sign in with an emailed link and can only manage their own events.

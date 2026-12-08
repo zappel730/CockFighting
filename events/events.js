@@ -1,5 +1,6 @@
 /* Event sign-up pages: organizers create events and share a link; golfers sign up.
-   Data lives in the artifact's shared db when available, otherwise on this device only. */
+   On the live site data lives in Supabase (see supabase/schema.sql). Inside the Claude preview it
+   uses the artifact's shared db, and with neither it keeps events on this device only. */
 {
 // On the real website, links point at this page; inside the Claude preview, at the artifact.
 const SHARE_BASE = window.self === window.top && location.protocol.startsWith('http')
@@ -25,14 +26,14 @@ function dbStore(db) {
     events: (cb, err) => db.collection('events').onSnapshot(s => cb(rows(s), s.metadata.fromCache), err),
     event: (id, cb, err) => db.doc('events/' + id).onSnapshot(s => cb(s.exists ? Object.assign({ id: s.id }, s.data()) : null, s.metadata.fromCache), err),
     players: (id, cb, err) => db.collection('events/' + id + '/players').onSnapshot(s => cb(rows(s), s.metadata.fromCache), err),
-    saveEvent: (id, e) => db.doc('events/' + id).set(e),
+    async saveEvent(id, e) { id = id || newId(); await db.doc('events/' + id).set(e); return id; },
     patchEvent: (id, p) => db.doc('events/' + id).update(p),
     async deleteEvent(id) {
       const s = await db.collection('events/' + id + '/players').get();
       for (const d of s.docs) await db.doc('events/' + id + '/players/' + d.id).delete();
       await db.doc('events/' + id).delete();
     },
-    addPlayer: (id, pid, p) => db.doc('events/' + id + '/players/' + pid).set(p),
+    addPlayer: (id, p) => db.doc('events/' + id + '/players/' + newId()).set(p),
     removePlayer: (id, pid) => db.doc('events/' + id + '/players/' + pid).delete()
   };
 }
@@ -49,15 +50,88 @@ function localStore() {
     events: cb => sub(() => cb(list(data.events), false)),
     event: (id, cb) => sub(() => cb(data.events[id] ? Object.assign({ id }, data.events[id]) : null, false)),
     players: (id, cb) => sub(() => cb(list(data.players[id]), false)),
-    async saveEvent(id, e) { data.events[id] = e; emit(); },
+    async saveEvent(id, e) { id = id || newId(); data.events[id] = e; emit(); return id; },
     async patchEvent(id, p) { Object.assign(data.events[id], p); emit(); },
     async deleteEvent(id) { delete data.events[id]; delete data.players[id]; emit(); },
-    async addPlayer(id, pid, p) { (data.players[id] = data.players[id] || {})[pid] = p; emit(); },
+    async addPlayer(id, p) { (data.players[id] = data.players[id] || {})[newId()] = p; emit(); },
     async removePlayer(id, pid) { if (data.players[id]) delete data.players[id][pid]; emit(); }
   };
 }
 
-let store = null, me = null, canWrite = true, organizer = false;
+/* Supabase: golfers use the public database actions (no account); organizers sign in by email link. */
+function sbStore(sb, me, signedIn) {
+  const TK = 'cf.signup.tokens';
+  const tokens = () => { try { return JSON.parse(localStorage.getItem(TK)) || {}; } catch (e) { return {}; } };
+  const setToken = (id, t) => { const all = tokens(); if (t) all[id] = t; else delete all[id]; try { localStorage.setItem(TK, JSON.stringify(all)); } catch (e) {} };
+  const fromRow = r => ({
+    id: r.id, name: r.name, date: r.event_date, time: r.tee_time ? String(r.tee_time).slice(0, 5) : '', course: r.course || '',
+    max: r.max_players || 0, deadline: r.signup_deadline || '', games: r.games || [], fee: r.fee || '', notes: r.notes || '',
+    status: r.status, isOwner: r.is_owner != null ? !!r.is_owner : r.owner_id === me,
+    count: Array.isArray(r.signups) && r.signups[0] && r.signups[0].count != null ? r.signups[0].count : undefined
+  });
+  const toRow = e => ({
+    name: e.name, event_date: e.date, tee_time: e.time || null, course: e.course || null, max_players: e.max || null,
+    signup_deadline: e.deadline || null, games: e.games || [], fee: e.fee || null, notes: e.notes || null, status: e.status || 'open'
+  });
+  const fail = error => { const msg = (error && error.message) || ''; const e = new Error(msg); e.code = /^[a-z_]+$/.test(msg) ? msg : (error && error.code) || 'unknown'; return e; };
+  const kicks = new Set();
+  const refresh = () => kicks.forEach(k => k());
+  function poll(fn, ms) {
+    let stop = false, timer = null;
+    const run = async () => { clearTimeout(timer); if (stop) return; try { await fn(); } catch (e) {} if (!stop) timer = setTimeout(run, document.hidden ? ms * 4 : ms); };
+    kicks.add(run); run();
+    return () => { stop = true; clearTimeout(timer); kicks.delete(run); };
+  }
+  const watchers = {};
+  function watch(id) {
+    if (watchers[id]) return watchers[id];
+    const w = watchers[id] = { ev: new Set(), pl: new Set(), errs: new Set() };
+    w.stop = poll(async () => {
+      const { data, error } = await sb.rpc('get_event', { p_event: id });
+      if (error && error.code !== '22P02') { w.errs.forEach(f => f(error)); return; }   // 22P02: not a valid event id
+      const mine = tokens();
+      const ev = !error && data ? fromRow(data) : null;
+      const ps = ((!error && data && data.signups) || []).map(s => ({ id: s.id, name: s.name, hcp: s.handicap == null ? '' : +s.handicap, note: s.note || '', at: s.created_at, by: mine[s.id] ? me : null }));
+      w.ev.forEach(f => f(ev, false)); w.pl.forEach(f => f(ps, false));
+    }, 15000);
+    return w;
+  }
+  const unwatch = id => { const w = watchers[id]; if (w && !w.ev.size && !w.pl.size) { w.stop(); delete watchers[id]; } };
+  return {
+    supa: true, listCounts: true,
+    events(cb, err) {
+      if (!signedIn) { cb([], false); return () => {}; }
+      return poll(async () => {
+        const { data, error } = await sb.from('events').select('*, signups(count)').order('event_date');
+        if (error) { if (err) err(error); return; }
+        cb(data.map(fromRow), false);
+      }, 30000);
+    },
+    event(id, cb, err) { const w = watch(id); w.ev.add(cb); if (err) w.errs.add(err); return () => { w.ev.delete(cb); w.errs.delete(err); unwatch(id); }; },
+    players(id, cb) { const w = watch(id); w.pl.add(cb); return () => { w.pl.delete(cb); unwatch(id); }; },
+    async saveEvent(id, e) {
+      const q = id ? sb.from('events').update(toRow(e)).eq('id', id) : sb.from('events').insert(toRow(e));
+      const { data, error } = await q.select('id').single();
+      if (error) throw fail(error);
+      refresh(); return data.id;
+    },
+    async patchEvent(id, p) { const { error } = await sb.from('events').update({ status: p.status }).eq('id', id); if (error) throw fail(error); refresh(); },
+    async deleteEvent(id) { const { error } = await sb.from('events').delete().eq('id', id); if (error) throw fail(error); refresh(); },
+    async addPlayer(id, p) {
+      const { data, error } = await sb.rpc('join_event', { p_event: id, p_name: p.name, p_handicap: p.hcp === '' ? null : p.hcp, p_note: p.note || null });
+      if (error) throw fail(error);
+      setToken(data.id, data.cancel_token); refresh();
+    },
+    async removePlayer(eventId, pid) {
+      const t = tokens()[pid];
+      if (t) { const { data } = await sb.rpc('leave_event', { p_signup: pid, p_token: t }); if (data) { setToken(pid); refresh(); return; } }
+      if (signedIn) { const { error } = await sb.from('signups').delete().eq('id', pid); if (error) throw fail(error); }
+      setToken(pid); refresh();
+    }
+  };
+}
+
+let store = null, me = null, canWrite = true, organizer = false, sbClient = null, authEmail = '';
 let events = [], eventsLoaded = false;
 const counts = {}, countSubs = {};
 let cur = { id: null, ev: undefined, players: [], unsubs: [], loaded: false };
@@ -87,6 +161,7 @@ function sortPlayers(ps) { return ps.slice().sort((a, b) => (a.at || '').localeC
 
 /* ---------- events list ---------- */
 function watchCounts() {
+  if (store.listCounts) { events.forEach(e => { counts[e.id] = e.count || 0; }); return; }
   const ids = new Set(events.map(e => e.id));
   for (const id of Object.keys(countSubs)) if (!ids.has(id)) { countSubs[id](); delete countSubs[id]; delete counts[id]; }
   for (const e of events.slice(0, 40)) if (!countSubs[e.id]) countSubs[e.id] = store.players(e.id, ps => { counts[e.id] = ps.length; if (route().v === 'list') renderList(); }, () => {});
@@ -104,21 +179,57 @@ function evCard(e) {
 }
 function renderList() {
   setHero(`<div class="txt"><h1>Events</h1><p>Create an event, share the link, and let your group sign themselves up.</p></div>`);
+  if (store.supa && !organizer) { $('view').innerHTML = `<div class="wrap">${signInCard()}</div>`; bindAuth(); return; }
   if (!eventsLoaded) { $('view').innerHTML = '<div class="wrap"><section class="card"><p class="note" id="loadnote">Loading events…</p></section></div>'; return; }
   const t = today();
   const up = events.filter(e => !e.date || e.date >= t).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.time || '').localeCompare(b.time || ''));
   const past = events.filter(e => e.date && e.date < t).sort((a, b) => b.date.localeCompare(a.date));
-  $('view').innerHTML = `<div class="wrap"><section class="card"><h2>Upcoming</h2>
+  const who = store.supa ? `<p class="note" style="margin:-4px 0 14px">Signed in as ${esc(authEmail)} · <button class="linkbtn" id="signout">Sign out</button></p>` : '';
+  $('view').innerHTML = `<div class="wrap"><section class="card"><h2>${store.supa ? 'Your upcoming events' : 'Upcoming'}</h2>${who}
     ${up.length ? `<div class="elist">${up.map(evCard).join('')}</div>` : `<div class="empty">No upcoming events yet.${organizer ? '<br><br><a class="btn gold" href="#new">Create your first event</a>' : ''}</div>`}
     ${past.length ? `<details class="past"><summary>Past events (${past.length})</summary><div class="elist">${past.map(evCard).join('')}</div></details>` : ''}
   </section></div>`;
+  bindAuth();
+}
+
+/* ---------- organizer sign-in (Supabase) ---------- */
+function signInCard() {
+  return `<section class="card"><h2>Organize an event</h2>
+    <p style="margin-top:0">Sign in with your email to create events and manage sign-ups. We'll email you a sign-in link, so there's no password to remember.</p>
+    <form id="authf" novalidate>
+      <div><label for="a-email">Email</label><input type="email" id="a-email" autocomplete="email" inputmode="email" placeholder="you@example.com" style="font:500 16px Urbanist,sans-serif;width:100%;min-height:46px;padding:9px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)"></div>
+      <p class="err" id="aerr" role="alert"></p>
+      <div><button class="btn gold" type="submit" id="asend">Email me a sign-in link</button></div>
+    </form>
+    <p class="note">Playing in an event? Open the link your organizer sent you. No account needed.</p></section>`;
+}
+function bindAuth() {
+  const f = $('authf');
+  if (f) f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const em = $('a-email').value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { $('aerr').textContent = 'Enter a valid email address.'; $('a-email').focus(); return; }
+    $('asend').disabled = true;
+    const { error } = await sbClient.auth.signInWithOtp({ email: em, options: { emailRedirectTo: location.origin + location.pathname } });
+    if (error) {
+      $('asend').disabled = false;
+      $('aerr').textContent = /rate|seconds|too many/i.test(error.message || '') ? 'Too many sign-in emails were sent. Wait a few minutes and try again.' : 'Couldn’t send the email. Check the address and try again.';
+      return;
+    }
+    f.outerHTML = `<p class="ok">Check ${esc(em)} for a sign-in link, and open it on this device.</p>`;
+  });
+  const so = $('signout');
+  if (so) so.onclick = async () => { await sbClient.auth.signOut(); location.hash = ''; location.reload(); };
 }
 
 /* ---------- create / edit ---------- */
 function renderForm(editId) {
   const e = editId ? events.find(x => x.id === editId) || {} : { max: 16, games: ['skins'] };
   setHero(`<div class="txt"><h1>${editId ? 'Edit event' : 'Create an event'}</h1><p>You'll get a link to share as soon as you save.</p></div>`);
-  if (!organizer) { $('view').innerHTML = '<div class="wrap"><section class="card"><p>Only the organizer can create events.</p></section></div>'; return; }
+  if (!organizer) {
+    $('view').innerHTML = store.supa ? `<div class="wrap">${signInCard()}</div>` : '<div class="wrap"><section class="card"><p>Only the organizer can create events.</p></section></div>';
+    bindAuth(); return;
+  }
   $('view').innerHTML = `<div class="wrap"><section class="card"><form id="evf" novalidate>
     <div><label for="f-name">Event name <span class="req">*</span></label><input type="text" id="f-name" maxlength="60" placeholder="Wednesday Skins" value="${esc(e.name)}"></div>
     <div class="cols">
@@ -148,9 +259,8 @@ function renderForm(editId) {
     });
     delete data.id;
     if (!editId) Object.assign(data, { status: 'open', createdBy: me, createdAt: new Date().toISOString() });
-    const id = editId || newId();
     $('fsave').disabled = true;
-    try { await store.saveEvent(id, data); location.hash = 'e-' + id; }
+    try { const id = await store.saveEvent(editId || null, data); location.hash = 'e-' + id; }
     catch (e) { $('fsave').disabled = false; fail(e && e.code === 'quota_exceeded' ? 'Storage is full. Delete some old events and try again.' : 'Couldn’t save the event. Check your connection and try again.'); }
   });
 }
@@ -186,11 +296,12 @@ function renderEvent() {
   const ps = cur.players, max = +ev.max || 0;
   const inList = max ? ps.slice(0, max) : ps, wait = max ? ps.slice(max) : [];
   const st = state(ev, ps.length);
+  const own = store.supa ? !!ev.isOwner : organizer;
   setHero(`${calBlock(ev.date)}<div class="txt"><h1>${esc(ev.name)}</h1><p>${esc([fmtDay(ev.date, { weekday: 'long', month: 'long', day: 'numeric' }), fmtTime(ev.time) && 'first tee ' + fmtTime(ev.time), ev.course].filter(Boolean).join(' · '))}</p><div class="chips">${chips(ev.games)}</div></div>`);
 
   const mine = ps.filter(p => p.by && p.by === me);
   let formHtml;
-  if (st === 'closed' && !organizer) formHtml = `<h2>Sign-ups are closed</h2><p>Contact the organizer if you need to change your spot.</p>`;
+  if (st === 'closed' && !own) formHtml = `<h2>Sign-ups are closed</h2><p>Contact the organizer if you need to change your spot.</p>`;
   else if (!canWrite) formHtml = `<h2>Sign up</h2><p>This preview can only take sign-ups from people the organizer has invited. Ask them to add you.</p>`;
   else formHtml = `<h2>${mine.length ? 'Add another player' : st === 'full' ? 'Join the waitlist' : 'Sign up'}</h2>
     ${mine.length ? `<p class="ok">You're in as ${mine.map(p => esc(p.name)).join(', ')}.</p>` : ''}
@@ -204,10 +315,10 @@ function renderEvent() {
     </form>`;
 
   const row = p => `<li><div><span class="nm">${esc(p.name)}</span>${p.by && p.by === me ? '<span class="me">You</span>' : ''}<span class="sub">${esc([p.hcp !== '' && p.hcp != null ? 'Handicap ' + p.hcp : '', p.note].filter(Boolean).join(' · '))}</span></div>
-    ${organizer || (p.by && p.by === me) ? `<button class="btn sm" data-rm="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">Remove</button>` : '<span></span>'}</li>`;
+    ${own || (p.by && p.by === me) ? `<button class="btn sm" data-rm="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">Remove</button>` : '<span></span>'}</li>`;
 
   const groups = groupsOn ? makeGroups(inList) : [];
-  const orgHtml = organizer ? `<section class="card full"><h2>Organizer tools</h2>
+  const orgHtml = own ? `<section class="card full"><h2>Organizer tools</h2>
       <label for="sharelink">Share this link with your players</label>
       <div class="share"><input id="sharelink" readonly value="${esc(shareUrl(ev.id))}"><button class="btn pri" data-copy="${esc(ev.id)}" data-label="Copy link">Copy link</button></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
@@ -242,10 +353,19 @@ function bindEvent(ev) {
     if (cur.players.some(p => p.name.toLowerCase() === name.toLowerCase())) { $('serr').textContent = name + ' is already on the list.'; return; }
     const hv = $('s-hcp').value.trim();
     $('ssave').disabled = true;
-    try { await store.addPlayer(ev.id, newId(), { name, hcp: hv === '' ? '' : +hv, note: $('s-note').value.trim(), by: me, at: new Date().toISOString() }); }
-    catch (err) { $('ssave').disabled = false; $('serr').textContent = err && err.code === 'invalid_argument' ? 'This preview can’t take your sign-up. Ask the organizer to add you.' : 'Couldn’t save. Try again.'; }
+    try { await store.addPlayer(ev.id, { name, hcp: hv === '' ? '' : +hv, note: $('s-note').value.trim(), by: me, at: new Date().toISOString() }); }
+    catch (err) {
+      $('ssave').disabled = false;
+      const c = err && err.code;
+      $('serr').textContent = c === 'invalid_argument' ? 'This preview can’t take your sign-up. Ask the organizer to add you.'
+        : c === 'name_taken' ? name + ' is already on the list.'
+        : c === 'signups_closed' ? 'Sign-ups for this event are closed.'
+        : c === 'event_full' ? 'This event can’t take any more sign-ups.'
+        : c === 'event_not_found' ? 'This event no longer exists.'
+        : 'Couldn’t save. Check your connection and try again.';
+    }
   });
-  const t = $('toggle'); if (t) t.onclick = () => store.patchEvent(ev.id, { status: ev.status === 'closed' ? 'open' : 'closed' });
+  const t = $('toggle'); if (t) t.onclick = () => store.patchEvent(ev.id, { status: ev.status === 'closed' ? 'open' : 'closed' }).catch(() => {});
   const g = $('mkgroups'); if (g) g.onclick = () => { groupsOn = !groupsOn; renderEvent(); };
   const cl = $('copylist'); if (cl) cl.onclick = () => {
     const ps = cur.players, max = +ev.max || 0;
@@ -293,7 +413,24 @@ for (let y = 48, row = 0; y <= 172; y += 12.2, row++) for (let x = 38 + (row % 2
 }
 const withTimeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
 
+function deviceId() {
+  try { const id = localStorage.getItem('cf.device') || newId(); localStorage.setItem('cf.device', id); return id; } catch (e) { return 'device'; }
+}
+
 async function boot() {
+  const cfg = window.CF_CONFIG || {};
+  if (window.self === window.top && window.supabase && cfg.supabaseUrl && cfg.supabaseKey) {
+    try {
+      sbClient = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true } });
+      const { data } = await sbClient.auth.getSession();
+      if (/[?&](code|error)=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);
+      const session = data && data.session;
+      organizer = !!session; authEmail = session ? session.user.email || '' : '';
+      me = session ? session.user.id : deviceId();
+      store = sbStore(sbClient, me, organizer); canWrite = true;
+    } catch (e) { store = null; }
+  }
+  if (store) { startEvents(); return; }
   let db = null, user = null;
   if (window.claude && window.claude.use) {
     try { [db, user] = await withTimeout(Promise.all([window.claude.use('db'), window.claude.use('user')]), 12000) || [null, null]; } catch (e) { db = null; }
@@ -305,9 +442,12 @@ async function boot() {
     try { organizer = !!(user && ((await user.canEdit()) || (await user.isOwner()))); } catch (e) { organizer = false; }
   } else {
     store = localStore(); organizer = true; canWrite = true;
-    try { me = localStorage.getItem('cf.device') || newId(); localStorage.setItem('cf.device', me); } catch (e) { me = 'device'; }
+    me = deviceId();
     $('banner').innerHTML = '<p class="banner">Preview mode: events are saved on this device only, so share links won’t show your events to anyone else yet.</p>';
   }
+  startEvents();
+}
+function startEvents() {
   const t = setTimeout(() => { const n = $('loadnote'); if (n) n.textContent = 'Can’t reach saved events yet. They will appear when the connection returns.'; }, 10000);
   store.events((list, cache) => {
     events = list;
