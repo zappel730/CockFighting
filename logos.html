@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rooster Golf Logos</title>
+<meta name="claude:search" content="Five original logo concepts for a golf side-game app that mix a cartoon rooster with golf: a rooster on a tee, a chick hatching from a golf-ball egg, a rooster with a tail of golf clubs, a country-club crest, and a golf ball with a comb and beak. Each concept shows a large mark, a wordmark lockup and app icons at three sizes. A name picker swaps the wordmark. Also known as a logo board or brand exploration.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE playful, cocky, still clean enough for a country club
+   IDEA a brand presentation board: marks pinned up with their lockups and icons
+   PICTURE the featured golf-ball rooster huge, then four more concepts as boards
+   COLOUR fairway green, rooster red, yolk gold, white, ink
+   TYPE Bowlby One for the wordmark + Inter
+   LAYOUT laptop: featured board split mark / lockups, then 4 boards in a row; phone: stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1612);--ink:light-dark(#10201a,#e8f1ec);--mute:light-dark(#5b6d65,#93a89e);--green:#0f5b3a;--red:#d93a24;--gold:#f2b51d;--line:light-dark(#d9e3de,#25382f);--panel:light-dark(#f2f6f4,#13211b)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.top{background:var(--green);color:#fff;padding:28px max(5vw,16px) 30px}
+.top h1{font:400 clamp(32px,5.5vw,48px)/1.05 "Bowlby One",Impact,sans-serif;margin:0;letter-spacing:-.01em}
+.top p{margin:8px 0 16px;color:#cfe6d9;max-width:64ch}
+.names{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.names button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:22px;border:1.5px solid #ffffff66;background:none;color:#fff;cursor:pointer}
+.names button[aria-pressed=true]{background:#fff;color:var(--green);border-color:#fff}
+.names input{font:16px Inter,sans-serif;min-height:44px;width:12em;padding:0 14px;border-radius:22px;border:1.5px solid #ffffff66;background:#ffffff14;color:#fff}
+.names input::placeholder{color:#cfe6d9}
+button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:28px max(5vw,16px) 48px}
+.hero{display:grid;gap:24px;border:1px solid var(--line);border-radius:18px;overflow:hidden}
+@media(min-width:820px){.hero{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.hero .stage{background:var(--green);display:grid;place-items:center;padding:28px;min-height:340px}
+.hero .stage svg{width:min(78%,380px);aspect-ratio:1}
+.hero .info{padding:24px 24px 28px}
+.pick{display:inline-block;font:600 13px Inter,sans-serif;background:var(--gold);color:#10201a;border-radius:6px;padding:2px 8px}
+h2{font:400 28px/1.1 "Bowlby One",Impact,sans-serif;margin:10px 0 6px}
+h3{font:400 21px/1.15 "Bowlby One",Impact,sans-serif;margin:0 0 4px}
+.story{color:var(--mute);margin:0 0 16px}
+.lock{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:12px;margin-bottom:10px}
+.lock svg{flex:none;width:56px;height:56px}
+.wm{font:400 clamp(22px,3vw,32px)/1 "Bowlby One",Impact,sans-serif;letter-spacing:-.01em;overflow-wrap:anywhere}
+.lock.light{background:#fff;color:var(--green);border:1px solid #d9e3de}
+.lock.dark{background:var(--green);color:#fff}
+.icons{display:flex;align-items:flex-end;gap:14px;margin-top:14px}
+.ic{background:var(--green);border-radius:22%;display:grid;place-items:center}
+.ic svg{width:84%;height:84%}
+.ic.l{width:72px;height:72px}.ic.m{width:44px;height:44px}.ic.s{width:28px;height:28px}
+.icons span{font-size:13px;color:var(--mute);align-self:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:18px;margin-top:22px}
+.board{border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.board .stage{aspect-ratio:1/0.85;display:grid;place-items:center}
+.board .stage svg{width:72%;height:86%}
+.board .info{padding:16px 16px 18px;flex:1;display:flex;flex-direction:column}
+.board .story{flex:1;font-size:15px}
+.board .lock{padding:10px 12px}
+.board .lock svg{width:40px;height:40px}
+.board .wm{font-size:18px;overflow-wrap:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note{font-size:14px;color:var(--mute);margin-top:22px;max-width:75ch}
+@media(prefers-reduced-motion:no-preference){.hero .stage svg{animation:bob 3.2s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-6px)}}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <defs>
+  <g id="tail">
+   <path d="M70 108C40 95 30 60 45 35C55 60 70 80 80 95Z" fill="#0f5b3a" stroke="#10201a" stroke-width="4" stroke-linejoin="round"/>
+   <path d="M68 112C35 110 20 85 22 62C38 85 55 95 75 102Z" fill="#f2b51d" stroke="#10201a" stroke-width="4" stroke-linejoin="round"/>
+   <path d="M72 100C55 75 60 45 78 28C80 55 85 75 90 92Z" fill="#d93a24" stroke="#10201a" stroke-width="4" stroke-linejoin="round"/>
+  </g>
+  <g id="rbody">
+   <g stroke="#f2b51d" stroke-width="5" stroke-linecap="round"><path d="M96 148V170M88 175L96 170L104 175M114 147V170M106 175L114 170L122 175" fill="none"/></g>
+   <circle cx="128" cy="45" r="7" fill="#d93a24" stroke="#10201a" stroke-width="4"/>
+   <circle cx="139" cy="39" r="7.5" fill="#d93a24" stroke="#10201a" stroke-width="4"/>
+   <circle cx="150" cy="44" r="6.5" fill="#d93a24" stroke="#10201a" stroke-width="4"/>
+   <path d="M62 112C62 88 88 78 112 86C118 74 120 62 126 54C132 42 152 42 158 56C162 68 156 80 146 86C152 104 148 146 104 150C76 152 62 136 62 112Z" fill="#fff" stroke="#10201a" stroke-width="5" stroke-linejoin="round"/>
+   <path d="M84 112C96 100 118 102 128 116C116 130 96 132 84 112Z" fill="#dfe8e3" stroke="#10201a" stroke-width="3.5" stroke-linejoin="round"/>
+   <path d="M157 55L175 62L157 69Z" fill="#f2b51d" stroke="#10201a" stroke-width="3.5" stroke-linejoin="round"/>
+   <path d="M152 71C161 73 161 86 153 86C147 84 147 75 152 71Z" fill="#d93a24" stroke="#10201a" stroke-width="3"/>
+   <circle cx="145" cy="56" r="4.2" fill="#10201a"/>
+  </g>
+  <g id="rooster"><use href="#tail"/><use href="#rbody"/></g>
+
+  <symbol id="c1" viewBox="0 0 200 200">
+   <circle cx="100" cy="100" r="96" fill="#0f5b3a"/>
+   <circle cx="100" cy="100" r="88" fill="none" stroke="#f2b51d" stroke-width="3" stroke-dasharray="2 7" stroke-linecap="round"/>
+   <path d="M90 162H110L103 170V188H97V170Z" fill="#fff" stroke="#10201a" stroke-width="3.5" stroke-linejoin="round"/>
+   <circle cx="100" cy="140" r="24" fill="#fff" stroke="#10201a" stroke-width="4"/>
+   <g id="d1" fill="#cfd9d4"></g>
+   <g transform="translate(37 12.6) scale(.6)"><use href="#rooster"/></g>
+  </symbol>
+
+  <symbol id="c2" viewBox="0 0 200 200">
+   <ellipse cx="100" cy="190" rx="58" ry="7" fill="#10201a" opacity=".15"/>
+   <circle cx="100" cy="98" r="42" fill="#f2b51d" stroke="#10201a" stroke-width="4.5"/>
+   <circle cx="86" cy="92" r="4.5" fill="#10201a"/><circle cx="114" cy="92" r="4.5" fill="#10201a"/>
+   <circle cx="78" cy="104" r="5" fill="#d93a24" opacity=".35"/><circle cx="122" cy="104" r="5" fill="#d93a24" opacity=".35"/>
+   <path d="M93 100H107L100 111Z" fill="#e8731a" stroke="#10201a" stroke-width="3" stroke-linejoin="round"/>
+   <path d="M60 128C48 122 46 112 54 108C60 114 64 120 66 126Z" fill="#f2b51d" stroke="#10201a" stroke-width="3.5" stroke-linejoin="round"/>
+   <path d="M140 128C152 122 154 112 146 108C140 114 136 120 134 126Z" fill="#f2b51d" stroke="#10201a" stroke-width="3.5" stroke-linejoin="round"/>
+   <path d="M42 120L55 108L68 122L81 108L94 122L107 108L120 122L133 108L146 122L158 112C160 120 160 125 160 132C160 170 132 188 100 188C68 188 40 170 40 132C40 128 41 124 42 120Z" fill="#fff" stroke="#10201a" stroke-width="4.5" stroke-linejoin="round"/>
+   <g id="d2" fill="#cfd9d4"></g>
+   <g transform="rotate(-16 100 56) translate(0 -8)">
+    <path d="M62 70C68 44 84 32 100 32C116 32 132 44 138 70L127 62L116 74L105 60L94 74L83 60L72 74Z" fill="#fff" stroke="#10201a" stroke-width="4.5" stroke-linejoin="round"/>
+    <circle cx="88" cy="52" r="3" fill="#cfd9d4"/><circle cx="100" cy="46" r="3" fill="#cfd9d4"/><circle cx="112" cy="52" r="3" fill="#cfd9d4"/><circle cx="100" cy="58" r="3" fill="#cfd9d4"/>
+   </g>
+  </symbol>
+
+  <symbol id="c3" viewBox="0 0 200 200">
+   <g stroke="#10201a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="rotate(-50 74 108)"><line x1="74" y1="108" x2="74" y2="30"/><path d="M74 24C62 20 54 26 56 34C58 40 68 40 76 34Z" fill="#d93a24" stroke-width="4"/></g>
+    <g transform="rotate(-31 74 108)"><line x1="74" y1="108" x2="74" y2="24"/><path d="M76 18L60 22L62 32L76 30Z" fill="#f2b51d" stroke-width="4"/></g>
+    <g transform="rotate(-12 74 108)"><line x1="74" y1="108" x2="74" y2="22"/><path d="M76 16L60 20L62 30L76 28Z" fill="#0f5b3a" stroke-width="4"/></g>
+   </g>
+   <use href="#rbody"/>
+   <circle cx="150" cy="182" r="10" fill="#fff" stroke="#10201a" stroke-width="3.5"/>
+   <path d="M60 182H180" stroke="#0f5b3a" stroke-width="5" stroke-linecap="round" opacity=".5"/>
+  </symbol>
+
+  <symbol id="c4" viewBox="0 0 200 200">
+   <path d="M38 26H162V100C162 146 132 172 100 186C68 172 38 146 38 100Z" fill="#0f5b3a" stroke="#f2b51d" stroke-width="6" stroke-linejoin="round"/>
+   <path d="M38 26H162V48H38Z" fill="#d93a24"/>
+   <path d="M38 26H162V100C162 146 132 172 100 186C68 172 38 146 38 100Z" fill="none" stroke="#f2b51d" stroke-width="6" stroke-linejoin="round"/>
+   <g stroke="#fff" stroke-width="5" stroke-linecap="round">
+    <line x1="62" y1="62" x2="136" y2="156"/><line x1="138" y1="62" x2="64" y2="156"/>
+   </g>
+   <path d="M136 156C146 156 150 164 142 166L126 164Z" fill="#fff"/><path d="M64 156C54 156 50 164 58 166L74 164Z" fill="#fff"/>
+   <g transform="translate(49 52) scale(.5)"><use href="#rooster"/></g>
+   <circle cx="64" cy="37" r="5" fill="#fff"/><circle cx="100" cy="37" r="5" fill="#fff"/><circle cx="136" cy="37" r="5" fill="#fff"/>
+  </symbol>
+
+  <symbol id="c5" viewBox="0 0 200 200">
+   <ellipse cx="100" cy="182" rx="52" ry="7" fill="#000" opacity=".18"/>
+   <circle cx="80" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+   <circle cx="100" cy="40" r="16" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+   <circle cx="120" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+   <circle cx="100" cy="110" r="62" fill="#fff" stroke="#10201a" stroke-width="5"/>
+   <g id="d5" fill="#cfd9d4"></g>
+   <path d="M157 99L188 110L157 121Z" fill="#f2b51d" stroke="#10201a" stroke-width="4.5" stroke-linejoin="round"/>
+   <path d="M154 126C166 130 166 150 155 150C148 147 148 132 154 126Z" fill="#d93a24" stroke="#10201a" stroke-width="4"/>
+   <circle cx="134" cy="94" r="8" fill="#10201a"/><circle cx="136.5" cy="91.5" r="2.5" fill="#fff"/>
+   <path d="M120 80Q132 72 146 78" fill="none" stroke="#10201a" stroke-width="4.5" stroke-linecap="round"/>
+  </symbol>
+ </defs>
+</svg>
+
+<header class="top">
+  <h1>Logo concepts</h1>
+  <p>Five original marks that mix a rooster with golf. Pick a name below to see it in every wordmark.</p>
+  <div class="names" id="names" role="group" aria-label="Brand name"></div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="stage"><svg role="img" aria-label="A golf ball with a rooster comb, beak and wattle"><use href="#c5"/></svg></div>
+    <div class="info">
+      <span class="pick">My pick</span>
+      <h2>Golf-ball rooster</h2>
+      <p class="story">The ball is the rooster's head. It reads from across a room and still works at the size of a phone icon, it's easy to animate (the comb can wobble when someone wins a skin), and it suits a scorecard as well as a hat.</p>
+      <div class="lock light"><svg><use href="#c5"/></svg><span class="wm" data-wm></span></div>
+      <div class="lock dark"><svg><use href="#c5"/></svg><span class="wm" data-wm></span></div>
+      <div class="icons"><div class="ic l"><svg><use href="#c5"/></svg></div><div class="ic m"><svg><use href="#c5"/></svg></div><div class="ic s"><svg><use href="#c5"/></svg></div><span>App icon sizes</span></div>
+    </div>
+  </section>
+
+  <div class="grid" id="grid"></div>
+
+  <p class="note">All five are drawn from scratch rather than copied from an emoji: the emoji pictures on phones belong to Apple, Google and others, so they can't be part of a logo you own. Every concept here is yours to trademark.</p>
+</main>
+
+<script>
+{
+const C=[
+ {id:'c1',t:'Rooster on the tee',s:'A rooster perched on a teed-up ball inside a round badge. Works stamped on a ball marker, a bag tag or a hat.',bg:'var(--panel)'},
+ {id:'c2',t:'Hatched from a golf ball',s:'A chick breaking out of a dimpled egg and wearing the top of the shell like a cap. Friendly, and great for "start a new game" screens.',bg:'#dff1e6'},
+ {id:'c3',t:'Tail of clubs',s:'The rooster’s tail feathers are a driver and two irons. Cocky and a little ridiculous, which is the point.',bg:'#fff4d6'},
+ {id:'c4',t:'Clubhouse crest',s:'A shield with crossed clubs and the rooster, so it looks at home on a club’s locker room wall. Strong choice for selling to golf clubs.',bg:'var(--panel)'}
+];
+const NAMES=['CockFighting','Pecking Order','The Coop','Rooster Golf'];
+const KEY='logo-name';
+const $=id=>document.getElementById(id);
+
+function dimples(g,cx,cy,r,fit,step,dr){
+  const ns='http://www.w3.org/2000/svg';
+  for(let y=cy-r,row=0;y<=cy+r;y+=step*.87,row++)for(let x=cx-r+(row%2?step/2:0);x<=cx+r;x+=step){
+    if(!fit(x,y))continue;const c=document.createElementNS(ns,'circle');c.setAttribute('cx',x.toFixed(1));c.setAttribute('cy',y.toFixed(1));c.setAttribute('r',dr);g.appendChild(c)}
+}
+dimples($('d1'),100,140,24,(x,y)=>(x-100)**2+(y-140)**2<18**2,8,2.2);
+dimples($('d2'),100,150,60,(x,y)=>y>130&&((x-100)/50)**2+((y-152)/30)**2<1,13,3.2);
+dimples($('d5'),100,110,62,(x,y)=>(x-100)**2+(y-110)**2<52**2&&(x-134)**2+(y-94)**2>15**2&&!(y<86&&x>114),14,3.6);
+
+$('grid').innerHTML=C.map(c=>`<article class="board">
+  <div class="stage" style="background:${c.bg}"><svg role="img" aria-label="${c.t}"><use href="#${c.id}"/></svg></div>
+  <div class="info"><h3>${c.t}</h3><p class="story">${c.s}</p>
+  <div class="lock light"><svg><use href="#${c.id}"/></svg><span class="wm" data-wm></span></div>
+  <div class="icons"><div class="ic l"><svg><use href="#${c.id}"/></svg></div><div class="ic m"><svg><use href="#${c.id}"/></svg></div><div class="ic s"><svg><use href="#${c.id}"/></svg></div></div></div>
+</article>`).join('');
+
+let name=NAMES[0];
+try{name=localStorage.getItem(KEY)||name}catch(e){}
+function setName(n){name=n.trim()||NAMES[0];document.querySelectorAll('[data-wm]').forEach(el=>el.textContent=name);
+  document.querySelectorAll('#names button').forEach(b=>b.setAttribute('aria-pressed',b.textContent==name));
+  try{localStorage.setItem(KEY,name)}catch(e){}}
+$('names').innerHTML=NAMES.map(n=>`<button type="button">${n}</button>`).join('')+'<input id="custom" type="text" maxlength="24" placeholder="Try your own name" aria-label="Try your own name">';
+$('names').addEventListener('click',e=>{if(e.target.tagName=='BUTTON'){$('custom').value='';setName(e.target.textContent)}});
+$('custom').addEventListener('input',e=>setName(e.target.value));
+if(!NAMES.includes(name))$('custom').value=name;
+setName(name);
+}
+</script>
+</body>
+</html>

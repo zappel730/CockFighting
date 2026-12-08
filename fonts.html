@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wordmark Font Options</title>
+<meta name="claude:search" content="A type specimen board showing a golf-ball rooster logo paired with ten sleek, modern wordmark fonts. Controls switch the brand name, font weight and letter case, and a heart marks favourites. Each option shows the lockup on white and on fairway green. Also known as a logo font comparison or typeface picker.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Sora:wght@400;500;600;700&family=Urbanist:wght@400;500;600;700&family=Jost:wght@400;500;600;700&family=Syne:wght@400;500;600;700&family=Michroma&family=Unbounded:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Saira+Semi+Condensed:wght@400;500;600;700&family=Red+Hat+Display:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE sleek, confident, a premium sports brand
+   IDEA a type specimen sheet pinned beside the chosen mark
+   PICTURE ten big lockups of the golf-ball rooster with each wordmark
+   COLOUR white sheets, fairway green, rooster red, yolk gold
+   TYPE the ten candidates; Inter for the interface
+   LAYOUT controls band on top, two columns of specimens on a laptop, one on a phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1612);--ink:light-dark(#10201a,#e8f1ec);--mute:light-dark(#5b6d65,#93a89e);--green:#0f5b3a;--red:#d93a24;--gold:#f2b51d;--line:light-dark(#d9e3de,#25382f)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.top{background:var(--green);color:#fff;padding:28px max(5vw,16px) 26px}
+.head{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.head svg{width:72px;height:72px;flex:none}
+.top h1{font:600 clamp(30px,5vw,44px)/1.05 Outfit,Inter,sans-serif;margin:0;letter-spacing:-.02em}
+.top p{margin:4px 0 0;color:#cfe6d9}
+.ctl{display:flex;flex-wrap:wrap;gap:18px 28px;margin-top:20px}
+.ctl .grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ctl .lab{font-size:14px;color:#cfe6d9;margin-right:4px}
+.ctl button{font:500 15px Inter,sans-serif;min-height:44px;padding:0 14px;border-radius:22px;border:1.5px solid #ffffff55;background:none;color:#fff;cursor:pointer}
+.ctl button[aria-pressed=true]{background:#fff;color:var(--green);border-color:#fff}
+.ctl input{font:16px Inter,sans-serif;min-height:44px;width:11em;padding:0 14px;border-radius:22px;border:1.5px solid #ffffff55;background:#ffffff14;color:#fff}
+.ctl input::placeholder{color:#cfe6d9}
+button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:26px max(5vw,16px) 48px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:18px}
+.spec{border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.spec.fav{border-color:var(--red);box-shadow:0 0 0 2px var(--red)}
+.lock{display:flex;align-items:center;gap:14px;padding:30px 24px}
+.lock svg{flex:none;width:64px;height:64px}
+.lock.light{background:#fff;color:var(--green)}
+.lock.dark{background:var(--green);color:#fff;padding:14px 24px}
+.lock.dark svg{width:38px;height:38px}
+.wm{font-size:clamp(26px,3.4vw,38px);line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-block:.08em}
+.lock.dark .wm{font-size:22px}
+.meta{display:flex;align-items:center;gap:12px;padding:14px 18px 16px;border-top:1px solid var(--line)}
+.meta div{flex:1}
+.meta b{font-size:17px}
+.meta p{margin:2px 0 0;font-size:14px;color:var(--mute)}
+.heart{width:44px;height:44px;border-radius:50%;border:1.5px solid var(--line);background:none;cursor:pointer;display:grid;place-items:center;flex:none}
+.heart svg{width:20px;height:20px;fill:none;stroke:var(--mute);stroke-width:2}
+.heart[aria-pressed=true]{border-color:var(--red)}
+.heart[aria-pressed=true] svg{fill:var(--red);stroke:var(--red)}
+.note{font-size:14px;color:var(--mute);margin-top:22px;max-width:75ch}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+ <symbol id="mk" viewBox="0 0 200 200">
+  <circle cx="80" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="100" cy="40" r="16" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="120" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="100" cy="110" r="62" fill="#fff" stroke="#10201a" stroke-width="5"/>
+  <g id="dm" fill="#cfd9d4"></g>
+  <path d="M157 99L188 110L157 121Z" fill="#f2b51d" stroke="#10201a" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M154 126C166 130 166 150 155 150C148 147 148 132 154 126Z" fill="#d93a24" stroke="#10201a" stroke-width="4"/>
+  <circle cx="134" cy="94" r="8" fill="#10201a"/><circle cx="136.5" cy="91.5" r="2.5" fill="#fff"/>
+  <path d="M120 80Q132 72 146 78" fill="none" stroke="#10201a" stroke-width="4.5" stroke-linecap="round"/>
+ </symbol>
+</defs></svg>
+
+<header class="top">
+  <div class="head"><svg aria-hidden="true"><use href="#mk"/></svg><div><h1>Wordmark fonts</h1><p>Ten sleek typefaces paired with the golf-ball rooster. Tap the heart on the ones you like.</p></div></div>
+  <div class="ctl">
+    <div class="grp" id="names" role="group" aria-label="Name"><span class="lab">Name</span></div>
+    <div class="grp" id="weights" role="group" aria-label="Weight"><span class="lab">Weight</span></div>
+    <div class="grp" id="cases" role="group" aria-label="Letter case"><span class="lab">Case</span></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="grid" id="grid"></div>
+  <p class="note">All ten are free Google Fonts, licensed for commercial use including logos. Michroma comes in one weight only, so the weight buttons don't change it. Once you choose, a designer can adjust the letter spacing and a letter or two by hand so the wordmark is unique to you.</p>
+</main>
+
+<script>
+{
+const F=[
+ ['Outfit','Clean geometric shapes with soft corners. Modern and friendly, like a fintech app.'],
+ ['Sora','Wide and technical. Looks premium at large sizes.'],
+ ['Urbanist','Thin strokes and perfect circles. Very sleek, a little fashion-brand.'],
+ ['Jost','Inspired by Futura, the classic of sports and luxury brands.'],
+ ['Syne','Distinctive and arty, with unusual letter shapes. Stands out most.'],
+ ['Michroma','Extra-wide, like a sports car badge. Fast and bold in capitals.'],
+ ['Unbounded','Wide and chunky with rounded corners. Playful but polished.'],
+ ['Plus Jakarta Sans','Sharp, crisp and professional. Safest choice for selling to clubs.'],
+ ['Saira Semi Condensed','Narrow and athletic, like a jersey or scoreboard.'],
+ ['Red Hat Display','Balanced and confident, with slightly squared curves.']
+];
+const NAMES=['CockFighting','Pecking Order','The Coop','Rooster Golf'];
+const W=[['Regular',400],['Medium',500],['Semibold',600],['Bold',700]];
+const CASES=[['As typed','none'],['ALL CAPS','upper'],['lowercase','lower']];
+const KEY='font-board';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const ns='http://www.w3.org/2000/svg',g=$('dm');
+for(let y=48,row=0;y<=172;y+=12.2,row++)for(let x=38+(row%2?7:0);x<=162;x+=14){
+  if((x-100)**2+(y-110)**2<52**2&&(x-134)**2+(y-94)**2>15**2&&!(y<86&&x>114)){const c=document.createElementNS(ns,'circle');c.setAttribute('cx',x);c.setAttribute('cy',y.toFixed(1));c.setAttribute('r',3.6);g.appendChild(c)}}
+
+let S={name:NAMES[0],w:600,c:'none',fav:[]};
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+$('grid').innerHTML=F.map(([f,d],i)=>`<article class="spec" id="sp${i}">
+  <div class="lock light"><svg aria-hidden="true"><use href="#mk"/></svg><span class="wm" style="font-family:'${f}',Inter,sans-serif"></span></div>
+  <div class="lock dark"><svg aria-hidden="true"><use href="#mk"/></svg><span class="wm" style="font-family:'${f}',Inter,sans-serif"></span></div>
+  <div class="meta"><div><b>${f}</b><p>${d}</p></div><button class="heart" data-f="${f}" aria-label="Favourite ${f}" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9-9a4.8 4.8 0 0 1 9-3 4.8 4.8 0 0 1 9 3c-2 4.6-9 9-9 9z"/></svg></button></div>
+</article>`).join('');
+
+const btns=(id,items,key)=>{$(id).insertAdjacentHTML('beforeend',items.map(([l,v])=>`<button type="button" data-k="${key}" data-v="${v}">${l}</button>`).join(''))};
+btns('names',NAMES.map(n=>[n,n]),'name');
+$('names').insertAdjacentHTML('beforeend','<input id="custom" type="text" maxlength="24" placeholder="Your own name" aria-label="Your own name">');
+btns('weights',W,'w');btns('cases',CASES,'c');
+
+function render(){
+  const txt=S.c=='upper'?S.name.toUpperCase():S.c=='lower'?S.name.toLowerCase():S.name;
+  document.querySelectorAll('.wm').forEach(el=>{el.textContent=txt;el.style.fontWeight=S.w;el.style.letterSpacing=S.c=='upper'?'.06em':'-.01em'});
+  document.querySelectorAll('.ctl button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v)==String(S[b.dataset.k])));
+  document.querySelectorAll('.heart').forEach(b=>{const on=S.fav.includes(b.dataset.f);b.setAttribute('aria-pressed',on);b.closest('.spec').classList.toggle('fav',on)});
+  save();
+}
+document.querySelector('.ctl').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  const k=b.dataset.k;S[k]=k=='w'?+b.dataset.v:b.dataset.v;if(k=='name')$('custom').value='';render()});
+$('custom').addEventListener('input',e=>{S.name=e.target.value.trim()||NAMES[0];render()});
+$('grid').addEventListener('click',e=>{const b=e.target.closest('.heart');if(!b)return;const f=b.dataset.f;
+  S.fav=S.fav.includes(f)?S.fav.filter(x=>x!=f):[...S.fav,f];render()});
+if(!NAMES.includes(S.name))$('custom').value=S.name;
+render();
+}
+</script>
+</body>
+</html>

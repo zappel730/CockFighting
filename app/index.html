@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CockFighting Scorer</title>
+<meta name="claude:search" content="A golf side-game scorer for groups of 2 to 6 players. Enter scores hole by hole and it settles Skins, Nassau with presses, Wolf, Nines, Vegas, Scotch and Birdies live, with handicaps, team pairings and a who-pays-whom list. It looks like a paper scorecard under a fairway-green header, with a separate setup screen of game cards and options. Also known as a golf betting calculator or skins app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+ <symbol id="mk" viewBox="0 0 200 200">
+  <circle cx="80" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="100" cy="40" r="16" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="120" cy="50" r="14" fill="#d93a24" stroke="#10201a" stroke-width="4.5"/>
+  <circle cx="100" cy="110" r="62" fill="#fff" stroke="#10201a" stroke-width="5"/>
+  <g id="dm" fill="#cfd9d4"></g>
+  <path d="M157 99L188 110L157 121Z" fill="#f2b51d" stroke="#10201a" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M154 126C166 130 166 150 155 150C148 147 148 132 154 126Z" fill="#d93a24" stroke="#10201a" stroke-width="4"/>
+  <circle cx="134" cy="94" r="8" fill="#10201a"/><circle cx="136.5" cy="91.5" r="2.5" fill="#fff"/>
+  <path d="M120 80Q132 72 146 78" fill="none" stroke="#10201a" stroke-width="4.5" stroke-linecap="round"/>
+ </symbol>
+</defs></svg>
+
+<header class="top">
+  <div class="bar">
+    <span class="logo"><svg aria-hidden="true"><use href="#mk"/></svg><span>CockFighting</span></span>
+    <nav class="tabs" aria-label="Views"><a href="#play" id="tab-play">Play</a><a href="#setup" id="tab-setup">Setup</a></nav>
+  </div>
+  <h1 id="title">Saturday game</h1>
+  <p class="sub" id="subtitle"></p>
+</header>
+
+<main class="wrap two" id="v-play">
+  <section class="card" aria-labelledby="hh">
+    <div class="holehead">
+      <button class="btn" id="prev" aria-label="Previous hole">&#8592;</button>
+      <div style="text-align:center"><div class="num" id="hh">Hole 1</div><small id="hpar"></small></div>
+      <button class="btn" id="next" aria-label="Next hole">&#8594;</button>
+    </div>
+    <div class="strip" id="strip" aria-label="Jump to hole"></div>
+    <div id="players"></div>
+    <div id="holeins"></div>
+    <ul class="res" id="holeres" aria-live="polite"></ul>
+  </section>
+
+  <section class="card" aria-labelledby="mh">
+    <h2 id="mh">Where the money stands</h2>
+    <div id="ledger"></div>
+    <div id="blockedmsg"></div>
+    <div class="sub2">Settle up</div>
+    <ul class="pay" id="pay"></ul>
+    <div class="row"><button class="btn" id="copy">Copy settle-up text</button><span id="copied" class="note" style="margin:0" role="status"></span></div>
+    <div class="sub2">By game</div>
+    <div class="scroll"><table id="bygame"></table></div>
+    <div class="logs" id="logs"></div>
+  </section>
+
+  <section class="card full" aria-labelledby="ch">
+    <h2 id="ch">Scorecard</h2>
+    <div class="scroll"><table class="sc-t" id="card"></table></div>
+    <p class="key">Circle = birdie or better · Square = bogey or worse · Red underline = won a skin · Red dots = handicap strokes</p>
+  </section>
+  <p class="note full">Prototype. Scores are saved on this device only. No money moves through the app.</p>
+</main>
+
+<main class="wrap" id="v-setup" hidden>
+  <section class="card">
+    <h2>Players</h2>
+    <div class="plist" id="plist"></div>
+    <div class="row">
+      <button class="btn" id="addp">Add player</button>
+      <div style="min-width:14em"><label for="allow">Handicap allowance</label>
+        <select id="allow"><option value="100">100% (full)</option><option value="90">90%</option><option value="85">85%</option><option value="80">80%</option></select></div>
+    </div>
+    <p class="note">Strokes are given off the lowest handicap in the group, on the hardest holes first. Each game below can use handicaps or not.</p>
+  </section>
+
+  <section class="card" id="teamcard">
+    <h2>Teams</h2>
+    <p class="note" style="margin:0 0 10px">Used by Vegas, Scotch and team Nassau.</p>
+    <div class="pairs" id="pairs" role="radiogroup" aria-label="Team pairing"></div>
+  </section>
+
+  <section class="card">
+    <h2>Games</h2>
+    <div class="ggrid" id="games"></div>
+  </section>
+
+  <section class="card">
+    <h2>Course</h2>
+    <label for="cname">Round name</label><input type="text" id="cname" maxlength="40">
+    <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;min-height:40px;display:flex;align-items:center">Edit par and stroke index</summary>
+      <div class="course" id="course"></div>
+      <p class="note">Stroke index 1 is the hardest hole, where handicap strokes are given first.</p>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Round</h2>
+    <div class="row" style="margin:0">
+      <button class="btn" id="newround">Clear all scores</button>
+      <button class="btn" id="sample">Load sample round</button>
+      <span id="confirm"></span>
+    </div>
+  </section>
+</main>
+
+<script src="games.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

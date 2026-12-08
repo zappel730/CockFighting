@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Golf Side Games</title>
+<meta name="claude:search" content="A phone-friendly golf side-game tracker prototype. Players enter scores hole by hole and the page works out Skins, Nassau and Birdie bets live, then shows who pays whom. It looks like a classic paper scorecard under a fairway-green header. Also known as a golf betting calculator or skins game app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool used on the course, quick and clear
+   IDEA the paper scorecard and the clubhouse settle-up slip
+   PICTURE the live hole card with big scores, the ledger, and the full scorecard
+   COLOUR fairway green field, white card, flag red accent
+   TYPE Barlow Condensed for numbers and titles + Inter
+   LAYOUT laptop: hole card left, ledger right, scorecard full width; phone: stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1612);--ink:light-dark(#10201a,#e8f1ec);--mute:light-dark(#5b6d65,#93a89e);--green:light-dark(#0f5b3a,#12452f);--green2:light-dark(#2f8a5c,#3fa572);--red:light-dark(#d93a24,#ff6a52);--line:light-dark(#d9e3de,#25382f);--panel:light-dark(#f4f8f6,#13211b)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:"Barlow Condensed",Inter,sans-serif}
+.top{background:var(--green);color:#fff;padding:28px max(5vw,16px) 64px}
+.top h1{font-size:clamp(34px,6vw,48px);line-height:1.05;letter-spacing:-.01em;margin:0;font-weight:700;text-wrap:balance}
+.top p{margin:6px 0 0;color:#cfe6d9;max-width:62ch}
+.wrap{max-width:1240px;margin:-44px auto 0;padding:0 max(5vw,16px) 48px;display:grid;gap:20px}
+@media(min-width:900px){.wrap{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}.full{grid-column:1/-1}}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:0 2px 0 var(--line)}
+h2{font-size:26px;line-height:1.1;margin:0 0 12px;font-weight:600}
+.holehead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.holehead .num{font-size:52px;font-weight:700;line-height:1}
+.holehead small{display:block;color:var(--mute);font:500 15px Inter,sans-serif}
+.btn{font:600 16px Inter,sans-serif;min-height:44px;min-width:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.btn:hover{border-color:var(--green2)}
+.btn:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--green2);outline-offset:2px}
+.btn.pri{background:var(--green);color:#fff;border-color:var(--green)}
+.btn.warn{background:var(--red);color:#fff;border-color:var(--red)}
+.strip{display:flex;gap:4px;overflow-x:auto;padding:12px 0 4px}
+.strip button{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:none;color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}
+.strip button.done{background:var(--panel)}
+.strip button.cur{background:var(--green);color:#fff;border-color:var(--green)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) 44px 64px 44px;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.prow .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow .tag{display:block;font-size:13px;color:var(--mute);font-weight:500}
+.prow .tag.b{color:var(--green2)}
+.prow .sc{font:700 40px/1 "Barlow Condensed",sans-serif;text-align:center}
+.prow .sc.empty{color:var(--line)}
+.note{font-size:14px;color:var(--mute);margin:12px 0 0}
+.led{display:grid;grid-template-columns:minmax(4em,7em) minmax(0,1fr) 5.5em;align-items:center;gap:10px;padding:7px 0}
+.led .bar{position:relative;height:22px}
+.led .bar::before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;border-left:1px solid var(--mute)}
+.led .fill{position:absolute;top:0;bottom:0;border-radius:3px}
+.led .amt{font:700 24px "Barlow Condensed",sans-serif;text-align:right;white-space:nowrap}
+.pos{color:var(--green2)}.neg{color:var(--red)}
+.pay{list-style:none;padding:0;margin:8px 0 0}
+.pay li{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;background:var(--panel);border-radius:10px;margin-bottom:6px}
+.pay b{white-space:nowrap}
+.sub{font:600 15px Inter,sans-serif;margin:18px 0 4px}
+.why{font-size:14px;color:var(--mute);margin:0;padding-left:18px}
+.why li{margin:2px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:center;padding:6px 4px;border-bottom:1px solid var(--line);min-width:30px;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;padding-left:0;min-width:70px;max-width:9em;overflow:hidden;text-overflow:ellipsis}
+thead th{font:600 13px Inter,sans-serif;color:var(--mute)}
+tr.par td{color:var(--mute);font-size:14px}
+td.tot{font-weight:700;background:var(--panel)}
+td .bd{display:inline-block;width:26px;height:26px;line-height:24px;border:1.5px solid var(--green2);border-radius:50%}
+td .bo{display:inline-block;width:26px;height:26px;line-height:24px;border:1.5px solid var(--mute);border-radius:3px}
+td.skin{box-shadow:inset 0 -3px 0 var(--red)}
+.key{font-size:13px;color:var(--mute);margin-top:8px}
+details.more summary{font:600 15px Inter,sans-serif;margin-top:12px}
+#setup summary{cursor:pointer;font:600 22px "Barlow Condensed",sans-serif;min-height:44px;display:flex;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(12em,1fr));gap:14px;margin-top:10px}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:12px}
+legend{font-weight:600;padding:0 4px}
+label{display:block;font-size:14px;color:var(--mute);margin:6px 0 2px}
+input[type=text],input[type=number]{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.chk{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px;min-height:36px}
+.chk input{width:20px;height:20px;accent-color:var(--green)}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center}
+@media(prefers-reduced-motion:no-preference){.led .fill{transition:width .4s ease,left .4s ease}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Saturday skins &amp; Nassau</h1>
+  <p>Enter scores hole by hole. The bets settle themselves. No money moves through the app; it just tells everyone who owes whom.</p>
+</header>
+
+<main class="wrap">
+  <section class="card" aria-labelledby="hh">
+    <div class="holehead">
+      <button class="btn" id="prev" aria-label="Previous hole">&#8592;</button>
+      <div style="text-align:center"><div class="num" id="hh">Hole 12</div><small id="hpar">Par 3</small></div>
+      <button class="btn" id="next" aria-label="Next hole">&#8594;</button>
+    </div>
+    <div class="strip" id="strip" aria-label="Jump to hole"></div>
+    <div id="players"></div>
+    <p class="note" id="holenote"></p>
+  </section>
+
+  <section class="card" aria-labelledby="lh">
+    <h2 id="lh">Where the money stands</h2>
+    <div id="ledger"></div>
+    <div class="sub">Settle up</div>
+    <ul class="pay" id="pay"></ul>
+    <div class="row"><button class="btn" id="copy">Copy settle-up text</button><span id="copied" class="note" style="margin:0"></span></div>
+    <details class="more"><summary id="whyh">How it adds up</summary><ul class="why" id="why"></ul></details>
+  </section>
+
+  <section class="card full" aria-labelledby="ch">
+    <h2 id="ch">Scorecard</h2>
+    <div class="scroll"><table id="card"></table></div>
+    <p class="key">Circle = birdie or better · Square = bogey or worse · Red underline = won a skin</p>
+  </section>
+
+  <section class="card full">
+    <details id="setup">
+      <summary>Game setup</summary>
+      <div class="grid">
+        <fieldset><legend>Players</legend><div id="names"></div></fieldset>
+        <fieldset><legend>Skins</legend>
+          <label class="chk"><input type="checkbox" id="on-skins"> Play skins</label>
+          <label for="st-skins">Dollars per skin, from each player</label><input type="number" id="st-skins" min="0" step="1">
+          <label class="chk"><input type="checkbox" id="carry"> Ties carry over</label>
+        </fieldset>
+        <fieldset><legend>Nassau</legend>
+          <label class="chk"><input type="checkbox" id="on-nassau"> Play Nassau</label>
+          <label for="st-nassau">Dollars per bet (front, back, overall)</label><input type="number" id="st-nassau" min="0" step="1">
+          <p class="note">Everyone plays everyone, match play: most holes won takes each bet.</p>
+        </fieldset>
+        <fieldset><legend>Birdies</legend>
+          <label class="chk"><input type="checkbox" id="on-birdie"> Pay for birdies</label>
+          <label for="st-birdie">Dollars per birdie, from each player</label><input type="number" id="st-birdie" min="0" step="1">
+          <p class="note">An eagle counts as two birdies.</p>
+        </fieldset>
+      </div>
+      <div class="row">
+        <button class="btn" id="newround">New round</button>
+        <button class="btn" id="sample">Load sample round</button>
+        <span id="confirm"></span>
+      </div>
+    </details>
+  </section>
+  <p class="note full">This is a prototype with a sample round loaded. Scores are saved on this device only.</p>
+</main>
+
+<script>
+{
+const KEY='sidegames.v1';
+const PAR=[4,5,3,4,4,4,3,5,4,4,4,3,5,4,4,3,4,5];
+const SAMPLE=[[4,5,3,5,4,4,3,6,4,5,4],[5,4,4,4,5,4,3,5,5,4,4],[4,6,3,4,4,5,2,5,4,4,5],[5,5,3,4,3,4,4,5,4,5,4]];
+const pad=a=>Array.from({length:18},(_,i)=>a[i]??null);
+const sample=()=>({names:['Dana','Raj','Tom','Lee'],scores:SAMPLE.map(pad),hole:11,on:{skins:true,nassau:true,birdie:true},st:{skins:2,nassau:5,birdie:1},carry:true});
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=v=>(v<0?'−$':'$')+Math.abs(v).toFixed(Math.abs(v)%1?2:0);
+let S;
+
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function done(h){return S.scores.every(r=>r[h]!=null)}
+function label(d){return d<=-3?'Albatross':d==-2?'Eagle':d==-1?'Birdie':d==0?'Par':d==1?'Bogey':d==2?'Double bogey':'+'+d}
+
+function compute(){
+  const n=S.names.length,net=Array(n).fill(0),why=[],skinHoles={};
+  const nm=i=>S.names[i]||('Player '+(i+1));
+  if(S.on.skins){
+    let carry=1;
+    for(let h=0;h<18;h++){
+      if(!done(h))break;
+      const sc=S.scores.map(r=>r[h]),lo=Math.min(...sc),w=sc.map((v,i)=>v==lo?i:-1).filter(i=>i>=0);
+      if(w.length==1){const amt=carry*S.st.skins;net.forEach((_,i)=>net[i]+=i==w[0]?amt*(n-1):-amt);skinHoles[h]=w[0];why.push(`Skins: ${esc(nm(w[0]))} won ${carry>1?carry+' skins':'the skin'} on hole ${h+1} (+${money(amt*(n-1))})`);carry=1}
+      else carry=S.carry?carry+1:1;
+    }
+    if(carry>1)why.push(`Skins: ${carry-1} skin${carry>2?'s':''} carrying over to the next hole`);
+  }
+  if(S.on.nassau){
+    const segs=[['Front 9',0,9],['Back 9',9,18],['Overall',0,18]];
+    for(let a=0;a<n;a++)for(let b=a+1;b<n;b++)for(const [sn,s,e] of segs){
+      let up=0,thru=0,complete=true;
+      for(let h=s;h<e;h++){if(!done(h)){complete=false;continue}thru++;const x=S.scores[a][h],y=S.scores[b][h];up+=x<y?1:x>y?-1:0}
+      if(!thru)continue;
+      const lead=up>0?a:b;
+      if(complete){
+        if(up){net[lead]+=S.st.nassau;net[lead==a?b:a]-=S.st.nassau;why.push(`Nassau ${sn}: ${esc(nm(lead))} beat ${esc(nm(lead==a?b:a))} ${Math.abs(up)} up (+${money(S.st.nassau)})`)}
+        else why.push(`Nassau ${sn}: ${esc(nm(a))} and ${esc(nm(b))} halved, no money`);
+      }else if(sn!='Overall'||s==0&&thru>9) why.push(`Nassau ${sn} (in play): ${up?esc(nm(lead))+' '+Math.abs(up)+' up on '+esc(nm(lead==a?b:a)):esc(nm(a))+' and '+esc(nm(b))+' all square'} through ${thru} holes`);
+    }
+  }
+  if(S.on.birdie){
+    for(let h=0;h<18;h++){if(!done(h))continue;S.scores.forEach((r,i)=>{const d=PAR[h]-r[h];if(d>=1){const amt=d*S.st.birdie;net.forEach((_,j)=>net[j]+=j==i?amt*(n-1):-amt);why.push(`Birdies: ${esc(nm(i))} made ${label(-d).toLowerCase()} on hole ${h+1} (+${money(amt*(n-1))})`)}})}
+  }
+  return {net:net.map(v=>Math.round(v*100)/100),why,skinHoles,nm};
+}
+
+function settle(net){
+  const c=[],d=[],out=[];
+  net.forEach((v,i)=>{if(v>0.004)c.push([i,v]);else if(v<-0.004)d.push([i,-v])});
+  c.sort((x,y)=>y[1]-x[1]);d.sort((x,y)=>y[1]-x[1]);
+  let i=0,j=0;
+  while(i<d.length&&j<c.length){const m=Math.min(d[i][1],c[j][1]);out.push([d[i][0],c[j][0],Math.round(m*100)/100]);d[i][1]-=m;c[j][1]-=m;if(d[i][1]<0.004)i++;if(c[j][1]<0.004)j++}
+  return out;
+}
+
+function renderHole(){
+  const h=S.hole;
+  $('hh').textContent='Hole '+(h+1);
+  $('hpar').textContent='Par '+PAR[h];
+  $('strip').innerHTML=PAR.map((_,i)=>`<button data-h="${i}" class="${i==h?'cur':done(i)?'done':''}" aria-label="Hole ${i+1}">${i+1}</button>`).join('');
+  $('players').innerHTML=S.names.map((n,i)=>{
+    const v=S.scores[i][h],d=v==null?null:v-PAR[h];
+    return `<div class="prow"><div><span class="nm">${esc(n||'Player '+(i+1))}</span><span class="tag ${d!=null&&d<0?'b':''}">${d==null?'No score yet':label(d)}</span></div>
+    <button class="btn" data-p="${i}" data-d="-1" aria-label="One less stroke for ${esc(n)}">−</button>
+    <div class="sc ${v==null?'empty':''}" aria-live="polite">${v??'–'}</div>
+    <button class="btn" data-p="${i}" data-d="1" aria-label="One more stroke for ${esc(n)}">+</button></div>`}).join('');
+  $('holenote').textContent=done(h)?'Hole complete. Tap → for the next one.':'Tap − or + to set each score. The first tap starts at par.';
+  $('strip').querySelector('.cur')?.scrollIntoView({block:'nearest',inline:'center'});
+}
+
+function renderLedger(r){
+  const max=Math.max(1,...r.net.map(Math.abs));
+  $('ledger').innerHTML=r.net.map((v,i)=>{const w=Math.abs(v)/max*50;
+    return `<div class="led"><span>${esc(r.nm(i))}</span><div class="bar"><div class="fill" style="left:${v<0?50-w:50}%;width:${w}%;background:var(${v<0?'--red':'--green2'})"></div></div><span class="amt ${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${money(v)}</span></div>`}).join('');
+  const p=settle(r.net);
+  $('pay').innerHTML=p.length?p.map(([a,b,m])=>`<li><span>${esc(r.nm(a))} pays ${esc(r.nm(b))}</span><b>${money(m)}</b></li>`).join(''):'<li>Everyone is even so far.</li>';
+  $('whyh').textContent=`How it adds up (${r.why.length} items)`;
+  $('why').innerHTML=r.why.length?r.why.map(w=>`<li>${w}</li>`).join(''):'<li>No bets decided yet.</li>';
+  return p;
+}
+
+function renderCard(r){
+  const sum=(row,s,e)=>{let t=0;for(let h=s;h<e;h++){if(row[h]==null)return t||'';t+=row[h]}return t};
+  const cell=(row,h)=>{const v=row[h];if(v==null)return'';const d=v-PAR[h];return d<0?`<span class="bd">${v}</span>`:d>0?`<span class="bo">${v}</span>`:v};
+  const cols=(fn,s,e)=>Array.from({length:e-s},(_,k)=>fn(s+k)).join('');
+  let html=`<thead><tr><th>Hole</th>${cols(h=>`<th>${h+1}</th>`,0,9)}<th>Out</th>${cols(h=>`<th>${h+1}</th>`,9,18)}<th>In</th><th>Tot</th></tr></thead><tbody>`;
+  html+=`<tr class="par"><td>Par</td>${cols(h=>`<td>${PAR[h]}</td>`,0,9)}<td class="tot">36</td>${cols(h=>`<td>${PAR[h]}</td>`,9,18)}<td class="tot">36</td><td class="tot">72</td></tr>`;
+  S.scores.forEach((row,i)=>{const td=h=>`<td class="${r.skinHoles[h]===i?'skin':''}">${cell(row,h)}</td>`;
+    html+=`<tr><td>${esc(r.nm(i))}</td>${cols(td,0,9)}<td class="tot">${sum(row,0,9)}</td>${cols(td,9,18)}<td class="tot">${sum(row,9,18)}</td><td class="tot">${row.every(v=>v!=null)?row.reduce((a,b)=>a+b,0):''}</td></tr>`});
+  $('card').innerHTML=html+'</tbody>';
+}
+
+let last=[];
+function render(){const r=compute();renderHole();last=[r,renderLedger(r)];renderCard(r);save()}
+
+function renderSetup(){
+  $('names').innerHTML=S.names.map((n,i)=>`<label for="nm${i}">Player ${i+1}</label><input type="text" id="nm${i}" data-n="${i}" value="${esc(n)}" maxlength="20">`).join('');
+  for(const k of ['skins','nassau','birdie']){$('on-'+k).checked=S.on[k];$('st-'+k).value=S.st[k]}
+  $('carry').checked=S.carry;
+}
+
+function start(data){
+  S=data&&data.scores?data:null;
+  if(!S){try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){S=null}}
+  if(!S||!Array.isArray(S.scores))S=sample();
+  window.claude?.hot?.snapshot?.(()=>S);
+  renderSetup();render();
+}
+
+$('players').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;
+  const i=+b.dataset.p,h=S.hole,v=S.scores[i][h];
+  S.scores[i][h]=v==null?PAR[h]:Math.min(15,Math.max(1,v+ +b.dataset.d));render()});
+$('strip').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(b){S.hole=+b.dataset.h;render()}});
+$('prev').onclick=()=>{S.hole=(S.hole+17)%18;render()};
+$('next').onclick=()=>{S.hole=(S.hole+1)%18;render()};
+$('names').addEventListener('input',e=>{const t=e.target;if(t.dataset.n!=null){S.names[+t.dataset.n]=t.value;render()}});
+for(const k of ['skins','nassau','birdie']){
+  $('on-'+k).onchange=e=>{S.on[k]=e.target.checked;render()};
+  $('st-'+k).oninput=e=>{S.st[k]=Math.max(0,+e.target.value||0);render()};
+}
+$('carry').onchange=e=>{S.carry=e.target.checked;render()};
+function ask(text,fn){
+  $('confirm').innerHTML=`<span class="note" style="margin:0 8px 0 0">${text}</span><button class="btn warn" id="yes">Yes</button> <button class="btn" id="no">Cancel</button>`;
+  $('yes').onclick=()=>{fn();$('confirm').innerHTML=''};$('no').onclick=()=>{$('confirm').innerHTML=''};
+}
+$('newround').onclick=()=>ask('Clear all scores?',()=>{S.scores=S.names.map(()=>pad([]));S.hole=0;render()});
+$('sample').onclick=()=>ask('Replace this round with the sample?',()=>{S=sample();renderSetup();render()});
+$('copy').onclick=async()=>{
+  const [r,p]=last;
+  const txt='Settle up:\n'+(p.length?p.map(([a,b,m])=>`${r.nm(a)} pays ${r.nm(b)} ${money(m)}`).join('\n'):'Everyone is even.');
+  try{await navigator.clipboard.writeText(txt);$('copied').textContent='Copied.'}catch(e){$('copied').textContent='Copy was blocked by the browser.'}
+};
+
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
