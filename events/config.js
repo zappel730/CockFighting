@@ -2,6 +2,6 @@
    the database's access rules (supabase/schema.sql) decide what it can do.
    Never put the secret / service_role key or the database password here. */
 window.CF_CONFIG = {
-  supabaseUrl: '',
-  supabaseKey: ''
+  supabaseUrl: 'https://bhaqbkikncznqsoswcfp.supabase.co',
+  supabaseKey: 'sb_publishable_DHlafyErQph_8453gDXMqw_ctjFoYhc'
 };
