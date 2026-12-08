@@ -17,7 +17,7 @@ create table if not exists public.events (
   event_date       date not null,
   tee_time         time,
   course           text check (char_length(course) <= 60),
-  max_players      int  check (max_players between 0 and 200),
+  max_players      int,
   signup_deadline  date,
   games            text[] not null default '{}' check (cardinality(games) <= 10),
   fee              text check (char_length(fee) <= 80),
@@ -25,6 +25,16 @@ create table if not exists public.events (
   status           text not null default 'open' check (status in ('open', 'closed')),
   created_at       timestamptz not null default now()
 );
+
+-- Added later (kept separate so re-running this file updates an existing database):
+--   teams: the organizer's saved teams, {"size": 4, "tiers": true, "list": [[signup ids], ...]}
+--   max_players: up to 1000 (0 or empty means no limit)
+alter table public.events add column if not exists teams jsonb;
+alter table public.events drop constraint if exists events_teams_check;
+alter table public.events add constraint events_teams_check
+  check (teams is null or (jsonb_typeof(teams) = 'object' and pg_column_size(teams) < 200000));
+alter table public.events drop constraint if exists events_max_players_check;
+alter table public.events add constraint events_max_players_check check (max_players between 0 and 1000);
 create index if not exists events_owner_idx on public.events (owner_id, event_date);
 
 create table if not exists public.signups (
@@ -72,7 +82,7 @@ as $$
   select jsonb_build_object(
     'id', e.id, 'name', e.name, 'event_date', e.event_date, 'tee_time', to_char(e.tee_time, 'HH24:MI'),
     'course', e.course, 'max_players', e.max_players, 'signup_deadline', e.signup_deadline,
-    'games', to_jsonb(e.games), 'fee', e.fee, 'notes', e.notes, 'status', e.status,
+    'games', to_jsonb(e.games), 'fee', e.fee, 'notes', e.notes, 'status', e.status, 'teams', e.teams,
     'is_owner', coalesce(e.owner_id = auth.uid(), false),
     'signups', coalesce((
       select jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'handicap', s.handicap, 'note', s.note, 'created_at', s.created_at)
@@ -90,6 +100,7 @@ declare
   e public.events;
   n text := btrim(coalesce(p_name, ''));
   s public.signups;
+  cap int;
 begin
   select * into e from public.events where id = p_event for update;
   if not found then raise exception 'event_not_found' using errcode = 'P0002'; end if;
@@ -103,7 +114,9 @@ begin
   if exists (select 1 from public.signups where event_id = p_event and lower(name) = lower(n)) then
     raise exception 'name_taken' using errcode = 'P0001';
   end if;
-  if (select count(*) from public.signups where event_id = p_event) >= greatest(coalesce(e.max_players, 0) * 2, 40) then
+  -- events with a limit keep a waitlist; "no limit" still stops at 1000 to keep out floods of fake sign-ups
+  cap := case when coalesce(e.max_players, 0) > 0 then greatest(e.max_players * 2, e.max_players + 50) else 1000 end;
+  if (select count(*) from public.signups where event_id = p_event) >= cap then
     raise exception 'event_full' using errcode = 'P0001';
   end if;
   insert into public.signups (event_id, name, handicap, note)

@@ -6,7 +6,7 @@
 const SHARE_BASE = window.self === window.top && location.protocol.startsWith('http')
   ? location.origin + location.pathname
   : 'https://claude.ai/artifact/BmZsf1AXfgj2zDA7XMpNu4';
-const GAMES = [['skins', 'Skins'], ['nassau', 'Nassau'], ['wolf', 'Wolf'], ['nines', 'Nines'], ['vegas', 'Vegas'], ['scotch', 'Scotch'], ['birdies', 'Birdies'], ['lrc', 'Left Right Center']];
+const GAMES = [['cockfight', 'Cock Fight'], ['skins', 'Skins'], ['nassau', 'Nassau'], ['wolf', 'Wolf'], ['nines', 'Nines'], ['vegas', 'Vegas'], ['scotch', 'Scotch'], ['birdies', 'Birdies'], ['lrc', 'Left Right Center']];
 const GNAME = Object.fromEntries(GAMES);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -66,7 +66,7 @@ function sbStore(sb, me, signedIn) {
   const fromRow = r => ({
     id: r.id, name: r.name, date: r.event_date, time: r.tee_time ? String(r.tee_time).slice(0, 5) : '', course: r.course || '',
     max: r.max_players || 0, deadline: r.signup_deadline || '', games: r.games || [], fee: r.fee || '', notes: r.notes || '',
-    status: r.status, isOwner: r.is_owner != null ? !!r.is_owner : r.owner_id === me,
+    status: r.status, teams: r.teams || null, isOwner: r.is_owner != null ? !!r.is_owner : r.owner_id === me,
     count: Array.isArray(r.signups) && r.signups[0] && r.signups[0].count != null ? r.signups[0].count : undefined
   });
   const toRow = e => ({
@@ -89,6 +89,9 @@ function sbStore(sb, me, signedIn) {
     w.stop = poll(async () => {
       const { data, error } = await sb.rpc('get_event', { p_event: id });
       if (error && error.code !== '22P02') { w.errs.forEach(f => f(error)); return; }   // 22P02: not a valid event id
+      const key = JSON.stringify([error ? null : data, tokens()]);
+      if (key === w.last) return;
+      w.last = key;
       const mine = tokens();
       const ev = !error && data ? fromRow(data) : null;
       const ps = ((!error && data && data.signups) || []).map(s => ({ id: s.id, name: s.name, hcp: s.handicap == null ? '' : +s.handicap, note: s.note || '', at: s.created_at, by: mine[s.id] ? me : null }));
@@ -107,7 +110,7 @@ function sbStore(sb, me, signedIn) {
         cb(data.map(fromRow), false);
       }, 30000);
     },
-    event(id, cb, err) { const w = watch(id); w.ev.add(cb); if (err) w.errs.add(err); return () => { w.ev.delete(cb); w.errs.delete(err); unwatch(id); }; },
+    event(id, cb, err) { const w = watch(id); w.last = null; w.ev.add(cb); if (err) w.errs.add(err); return () => { w.ev.delete(cb); w.errs.delete(err); unwatch(id); }; },
     players(id, cb) { const w = watch(id); w.pl.add(cb); return () => { w.pl.delete(cb); unwatch(id); }; },
     async saveEvent(id, e) {
       const q = id ? sb.from('events').update(toRow(e)).eq('id', id) : sb.from('events').insert(toRow(e));
@@ -115,7 +118,10 @@ function sbStore(sb, me, signedIn) {
       if (error) throw fail(error);
       refresh(); return data.id;
     },
-    async patchEvent(id, p) { const { error } = await sb.from('events').update({ status: p.status }).eq('id', id); if (error) throw fail(error); refresh(); },
+    async patchEvent(id, p) {
+      const u = {}; if ('status' in p) u.status = p.status; if ('teams' in p) u.teams = p.teams;
+      const { error } = await sb.from('events').update(u).eq('id', id); if (error) throw fail(error); refresh();
+    },
     async deleteEvent(id) { const { error } = await sb.from('events').delete().eq('id', id); if (error) throw fail(error); refresh(); },
     async addPlayer(id, p) {
       const { data, error } = await sb.rpc('join_event', { p_event: id, p_name: p.name, p_handicap: p.hcp === '' ? null : p.hcp, p_note: p.note || null });
@@ -135,7 +141,7 @@ let store = null, me = null, canWrite = true, organizer = false, sbClient = null
 let events = [], eventsLoaded = false;
 const counts = {}, countSubs = {};
 let cur = { id: null, ev: undefined, players: [], unsubs: [], loaded: false };
-let groupsOn = false;
+let tb = null;   // the organizer's team draft for the open event: { size, tiers, list: [[player ids]], dirty }
 
 /* ---------- helpers ---------- */
 function state(ev, n) {
@@ -224,7 +230,7 @@ function bindAuth() {
 
 /* ---------- create / edit ---------- */
 function renderForm(editId) {
-  const e = editId ? events.find(x => x.id === editId) || {} : { max: 16, games: ['skins'] };
+  const e = editId ? events.find(x => x.id === editId) || {} : { max: '', games: ['cockfight'] };
   setHero(`<div class="txt"><h1>${editId ? 'Edit event' : 'Create an event'}</h1><p>You'll get a link to share as soon as you save.</p></div>`);
   if (!organizer) {
     $('view').innerHTML = store.supa ? `<div class="wrap">${signInCard()}</div>` : '<div class="wrap"><section class="card"><p>Only the organizer can create events.</p></section></div>';
@@ -235,7 +241,7 @@ function renderForm(editId) {
     <div class="cols">
       <div><label for="f-date">Date <span class="req">*</span></label><input type="date" id="f-date" value="${esc(e.date)}"></div>
       <div><label for="f-time">First tee time</label><input type="time" id="f-time" value="${esc(e.time)}"></div>
-      <div><label for="f-max">Spots</label><input type="number" id="f-max" min="2" max="200" inputmode="numeric" value="${esc(e.max)}"></div>
+      <div><label for="f-max">Spots</label><input type="number" id="f-max" min="2" max="1000" inputmode="numeric" placeholder="No limit" value="${esc(e.max || '')}"></div>
       <div><label for="f-deadline">Sign-ups close</label><input type="date" id="f-deadline" value="${esc(e.deadline)}"></div>
     </div>
     <div><label for="f-course">Course</label><input type="text" id="f-course" maxlength="60" placeholder="Course or club name" value="${esc(e.course)}"></div>
@@ -255,7 +261,7 @@ function renderForm(editId) {
     if (deadline && deadline > date) return fail('Sign-ups should close on or before the event date.', 'f-deadline');
     const data = Object.assign({}, editId ? events.find(x => x.id === editId) : {}, {
       name, date, deadline, time: v('f-time'), course: v('f-course'), fee: v('f-fee'), notes: $('f-notes').value.trim(),
-      max: Math.max(0, parseInt(v('f-max'), 10) || 0), games: [...document.querySelectorAll('input[name=g]:checked')].map(x => x.value)
+      max: Math.min(1000, Math.max(0, parseInt(v('f-max'), 10) || 0)), games: [...document.querySelectorAll('input[name=g]:checked')].map(x => x.value)
     });
     delete data.id;
     if (!editId) Object.assign(data, { status: 'open', createdBy: me, createdAt: new Date().toISOString() });
@@ -271,19 +277,127 @@ function openEvent(id) {
   if (cur.id === id) return renderEvent();
   cur.unsubs.forEach(u => u());
   cur = { id, ev: undefined, players: [], unsubs: [], loaded: false };
-  groupsOn = false;
+  tb = null;
   const timer = setTimeout(() => { if (!cur.loaded) { const n = $('evload'); if (n) n.textContent = 'Can’t reach this event yet. It will appear when the connection returns.'; } }, 10000);
   cur.unsubs.push(store.event(id, (ev, cache) => { cur.ev = ev; if (!cache) { cur.loaded = true; clearTimeout(timer); } if (route().id === id) renderEvent(); }, () => { cur.loaded = true; clearTimeout(timer); cur.ev = cur.ev || null; renderEvent(); }));
   cur.unsubs.push(store.players(id, ps => { cur.players = sortPlayers(ps); if (route().id === id) renderEvent(); }, () => {}));
   renderEvent();
 }
 
-function makeGroups(ps) {
-  const k = Math.ceil(ps.length / 4); if (!k) return [];
-  const sorted = ps.slice().sort((a, b) => (+a.hcp || 0) - (+b.hcp || 0));
-  const g = Array.from({ length: k }, () => []);
-  sorted.forEach((p, i) => { const r = Math.floor(i / k), c = i % k; g[r % 2 ? k - 1 - c : c].push(p); });
-  return g;
+
+/* ---------- Cock Fight teams ---------- */
+const TIER = 'ABCDEFGHIJ';
+const hnum = p => (p.hcp === '' || p.hcp == null ? Infinity : +p.hcp);
+const hcpText = p => (p.hcp === '' || p.hcp == null ? 'no hcp' : String(p.hcp));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const teamCount = (n, size) => Math.max(1, Math.ceil(n / size));
+// Lowest handicaps are tier A. With T teams, each tier holds T players, so every team can get one from each tier.
+// Players with no handicap go to the bottom tier.
+function tierMap(ps, size) {
+  const T = teamCount(ps.length, size), m = {};
+  ps.slice().sort((a, b) => hnum(a) - hnum(b) || a.name.localeCompare(b.name)).forEach((p, i) => { m[p.id] = Math.min(Math.floor(i / T), size - 1); });
+  return m;
+}
+function randomTeams(ps, size, tiers) {
+  const T = teamCount(ps.length, size), teams = Array.from({ length: T }, () => []);
+  if (!tiers) shuffle(ps.slice()).forEach((p, i) => teams[i % T].push(p.id));
+  else {
+    const tm = tierMap(ps, size);
+    for (let t = 0; t < size; t++) {
+      const order = shuffle([...Array(T).keys()]);
+      shuffle(ps.filter(p => tm[p.id] === t)).forEach((p, i) => teams[order[i]].push(p.id));
+    }
+  }
+  return teams;
+}
+const savedTeams = ev => (ev.teams && Array.isArray(ev.teams.list) ? ev.teams : null);
+const sameTeams = (a, b) => JSON.stringify(a ? [a.size, !!a.tiers, a.list] : null) === JSON.stringify(b ? [b.size, !!b.tiers, b.list] : null);
+function cleanList(list, field) { const ids = new Set(field.map(p => p.id)); return list.map(t => t.filter(id => ids.has(id))); }
+
+function tierLegend(field, size) {
+  const tm = tierMap(field, size), out = [];
+  for (let t = 0; t < size; t++) {
+    const ps = field.filter(p => tm[p.id] === t); if (!ps.length) continue;
+    const hs = ps.map(hnum).filter(isFinite);
+    const range = hs.length ? (Math.min(...hs) === Math.max(...hs) ? Math.min(...hs) : Math.min(...hs) + ' to ' + Math.max(...hs)) + (hs.length < ps.length ? ', plus no handicap' : '') : 'no handicap';
+    out.push(`<span class="tierkey"><span class="tier t${t}">${TIER[t]}</span>${ps.length} player${ps.length === 1 ? '' : 's'} · ${esc(range)}</span>`);
+  }
+  return `<div class="tierkeys">${out.join('')}</div>`;
+}
+
+// Teams as players see them once the organizer saves.
+function teamsView(ev, field) {
+  const st = savedTeams(ev); if (!st) return '';
+  const byId = Object.fromEntries(field.map(p => [p.id, p]));
+  const list = cleanList(st.list, field).filter(t => t.length);
+  if (!list.length) return '';
+  const tm = st.tiers ? tierMap(field, st.size) : null;
+  return `<section class="card full"><h2>Teams</h2><div class="groups">${list.map((t, i) => `<div class="group"><h3>Team ${i + 1}</h3><ol class="tlist">${t.map(id => byId[id]).sort((a, b) => (tm ? tm[a.id] - tm[b.id] : 0)).map(p => `<li${p.by && p.by === me ? ' class="mine"' : ''}>${tm ? `<span class="tier t${tm[p.id]}">${TIER[tm[p.id]]}</span>` : ''}<span class="tn">${esc(p.name)}</span><small>${esc(hcpText(p))}</small></li>`).join('')}</ol></div>`).join('')}</div></section>`;
+}
+
+// The organizer's builder: team size, tiers on or off, randomize or pick by hand, then save.
+function teamBuilder(ev, field) {
+  const st = savedTeams(ev);
+  if (!tb || !tb.dirty) tb = st ? { size: st.size, tiers: !!st.tiers, list: cleanList(st.list, field), dirty: false } : { size: tb ? tb.size : 4, tiers: tb ? tb.tiers : true, list: [], dirty: false };
+  else tb.list = cleanList(tb.list, field);
+  const byId = Object.fromEntries(field.map(p => [p.id, p]));
+  const tm = tb.tiers ? tierMap(field, tb.size) : null;
+  const placed = new Set(tb.list.flat());
+  const loose = field.filter(p => !placed.has(p.id));
+  const T = tb.list.length;
+  const mover = p => `<select class="mv" data-mv="${esc(p.id)}" aria-label="Move ${esc(p.name)}"><option value="">Move</option>${tb.list.map((_, i) => `<option value="${i}">Team ${i + 1}</option>`).join('')}<option value="new">New team</option>${placed.has(p.id) ? '<option value="off">Take off team</option>' : ''}</select>`;
+  const person = p => `<li>${tm ? `<span class="tier t${tm[p.id]}">${TIER[tm[p.id]]}</span>` : ''}<span class="tn">${esc(p.name)}</span><small>${esc(hcpText(p))}</small>${mover(p)}</li>`;
+  const sortT = ids => ids.map(id => byId[id]).sort((a, b) => (tm ? tm[a.id] - tm[b.id] : 0) || hnum(a) - hnum(b));
+  const short = tb.list.filter(t => t.length && t.length < tb.size).length;
+  const status = !T ? 'No teams yet. Randomize them, or pick them by hand.'
+    : tb.dirty || !sameTeams(tb, st) ? 'Not saved yet. Players can’t see these teams until you save.'
+    : 'Saved. Players can see these teams on the event page.';
+  return `<section class="card full" id="teamsec"><h2>Cock Fight teams</h2>
+    <p class="note" style="margin:-6px 0 14px">${field.length} player${field.length === 1 ? '' : 's'} in the field. Add anyone who didn't sign up with the form above.${tb.tiers ? ' Tiers put the lowest handicaps in A; each team gets one player from each tier.' : ''}</p>
+    <div class="tctl">
+      <div><label for="t-size">Players per team</label><input type="number" id="t-size" min="2" max="10" inputmode="numeric" value="${tb.size}"></div>
+      <label class="tchk"><input type="checkbox" id="t-tiers"${tb.tiers ? ' checked' : ''}> Split the field into tiers by handicap</label>
+    </div>
+    ${tb.tiers && field.length ? tierLegend(field, tb.size) : ''}
+    <div class="btnrow">
+      <button class="btn pri" id="t-rand" ${field.length < 2 ? 'disabled' : ''}>${T ? 'Randomize again' : 'Randomize teams'}</button>
+      <button class="btn" id="t-hand" ${field.length < 2 ? 'disabled' : ''}>Pick teams by hand</button>
+      <button class="btn gold" id="t-save" ${!T || (!tb.dirty && sameTeams(tb, st)) ? 'disabled' : ''}>Save and show players</button>
+      ${T || st ? '<button class="btn" id="t-clear">Clear teams</button>' : ''}
+    </div>
+    <p class="ok" id="t-status" style="margin-top:12px;color:${tb.dirty || !sameTeams(tb, st) ? 'var(--mute)' : 'var(--green2)'}">${esc(status)}${T ? ` ${T} team${T === 1 ? '' : 's'}${short ? `, ${short} short of ${tb.size}` : ''}${loose.length ? `, ${loose.length} not on a team` : ''}.` : ''}</p>
+    <p class="err" id="t-err" role="alert"></p>
+    ${T ? `<div class="groups">${tb.list.map((t, i) => `<div class="group"><h3>Team ${i + 1} <small>${t.length} of ${tb.size}</small></h3>${t.length ? `<ol class="tlist">${sortT(t).map(person).join('')}</ol>` : '<p class="note" style="margin:0">Empty. Move players here.</p>'}</div>`).join('')}</div>` : ''}
+    ${T && loose.length ? `<div class="group loose"><h3>Not on a team <small>${loose.length}</small></h3><ol class="tlist">${loose.slice().sort((a, b) => (tm ? tm[a.id] - tm[b.id] : 0) || hnum(a) - hnum(b)).map(person).join('')}</ol></div>` : ''}
+  </section>`;
+}
+function bindTeams(ev, field) {
+  if (!$('teamsec')) return;
+  // redraw after the current event finishes, so the control that changed isn't removed while it still has focus
+  const redraw = () => setTimeout(() => { const y = window.scrollY; if (document.activeElement) document.activeElement.blur(); renderEvent(); window.scrollTo(0, y); }, 0);
+  $('t-size').onchange = e => { const v = Math.min(10, Math.max(2, parseInt(e.target.value, 10) || 4)); tb.size = v; tb.dirty = true; redraw(); };
+  $('t-tiers').onchange = e => { tb.tiers = e.target.checked; tb.dirty = true; redraw(); };
+  $('t-rand').onclick = () => { tb.list = randomTeams(field, tb.size, tb.tiers); tb.dirty = true; redraw(); };
+  $('t-hand').onclick = () => {
+    if (tb.list.flat().length && !confirm('Start over with empty teams? This clears the current teams.')) return;
+    tb.list = Array.from({ length: teamCount(field.length, tb.size) }, () => []); tb.dirty = true; redraw();
+  };
+  $('t-save').onclick = async () => {
+    $('t-save').disabled = true;
+    try { await store.patchEvent(ev.id, { teams: { size: tb.size, tiers: tb.tiers, list: tb.list.filter(t => t.length) } }); tb.dirty = false; tb.list = tb.list.filter(t => t.length); redraw(); }
+    catch (e) { $('t-save').disabled = false; $('t-err').textContent = 'Couldn’t save the teams. Check your connection and try again.'; }
+  };
+  const c = $('t-clear'); if (c) c.onclick = async () => {
+    if (!confirm('Clear all teams? Players will no longer see them.')) return;
+    try { await store.patchEvent(ev.id, { teams: null }); tb = { size: tb.size, tiers: tb.tiers, list: [], dirty: false }; redraw(); }
+    catch (e) { $('t-err').textContent = 'Couldn’t clear the teams. Check your connection and try again.'; }
+  };
+  document.querySelectorAll('[data-mv]').forEach(sel => sel.onchange = () => {
+    const id = sel.dataset.mv, to = sel.value; if (!to) return;
+    tb.list = tb.list.map(t => t.filter(x => x !== id));
+    if (to === 'new') tb.list.push([id]); else if (to !== 'off') tb.list[+to].push(id);
+    tb.dirty = true; redraw();
+  });
 }
 
 function renderEvent() {
@@ -299,10 +413,18 @@ function renderEvent() {
   const own = store.supa ? !!ev.isOwner : organizer;
   setHero(`${calBlock(ev.date)}<div class="txt"><h1>${esc(ev.name)}</h1><p>${esc([fmtDay(ev.date, { weekday: 'long', month: 'long', day: 'numeric' }), fmtTime(ev.time) && 'first tee ' + fmtTime(ev.time), ev.course].filter(Boolean).join(' · '))}</p><div class="chips">${chips(ev.games)}</div></div>`);
 
-  const mine = ps.filter(p => p.by && p.by === me);
+  const mine = own ? [] : ps.filter(p => p.by && p.by === me);
   let formHtml;
   if (st === 'closed' && !own) formHtml = `<h2>Sign-ups are closed</h2><p>Contact the organizer if you need to change your spot.</p>`;
   else if (!canWrite) formHtml = `<h2>Sign up</h2><p>This preview can only take sign-ups from people the organizer has invited. Ask them to add you.</p>`;
+  else if (own) formHtml = `<h2>Add a player</h2><p class="note" style="margin:-6px 0 12px">Add people who haven't signed up themselves. To play yourself, add your own name.</p>
+    <form id="suf" novalidate>
+      <div><label for="s-name">Name <span class="req">*</span></label><input type="text" id="s-name" maxlength="40" autocomplete="off"></div>
+      <div class="cols"><div><label for="s-hcp">Handicap</label><input type="number" id="s-hcp" step="0.1" min="-10" max="54" inputmode="decimal"></div></div>
+      <div><label for="s-note">Note</label><input type="text" id="s-note" maxlength="100"></div>
+      <p class="err" id="serr" role="alert"></p>
+      <button class="btn gold" type="submit" id="ssave">Add player</button>
+    </form>`;
   else formHtml = `<h2>${mine.length ? 'Add another player' : st === 'full' ? 'Join the waitlist' : 'Sign up'}</h2>
     ${mine.length ? `<p class="ok">You're in as ${mine.map(p => esc(p.name)).join(', ')}.</p>` : ''}
     <form id="suf" novalidate>
@@ -314,10 +436,9 @@ function renderEvent() {
       ${st === 'closed' ? '<p class="note">Sign-ups are closed to players. As the organizer you can still add people.</p>' : ''}
     </form>`;
 
-  const row = p => `<li><div><span class="nm">${esc(p.name)}</span>${p.by && p.by === me ? '<span class="me">You</span>' : ''}<span class="sub">${esc([p.hcp !== '' && p.hcp != null ? 'Handicap ' + p.hcp : '', p.note].filter(Boolean).join(' · '))}</span></div>
+  const row = p => `<li><div><span class="nm">${esc(p.name)}</span>${!own && p.by && p.by === me ? '<span class="me">You</span>' : ''}<span class="sub">${esc([p.hcp !== '' && p.hcp != null ? 'Handicap ' + p.hcp : '', p.note].filter(Boolean).join(' · '))}</span></div>
     ${own || (p.by && p.by === me) ? `<button class="btn sm" data-rm="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">Remove</button>` : '<span></span>'}</li>`;
 
-  const groups = groupsOn ? makeGroups(inList) : [];
   const orgHtml = own ? `<section class="card full"><h2>Organizer tools</h2>
       <label for="sharelink">Share this link with your players</label>
       <div class="share"><input id="sharelink" readonly value="${esc(shareUrl(ev.id))}"><button class="btn pri" data-copy="${esc(ev.id)}" data-label="Copy link">Copy link</button></div>
@@ -325,26 +446,27 @@ function renderEvent() {
         <button class="btn" id="toggle">${ev.status === 'closed' ? 'Reopen sign-ups' : 'Close sign-ups'}</button>
         <a class="btn" href="#edit-${esc(ev.id)}">Edit details</a>
         <button class="btn" id="copylist" data-label="Copy player list">Copy player list</button>
-        <button class="btn" id="mkgroups" ${inList.length < 2 ? 'disabled' : ''}>${groupsOn ? 'Hide groups' : 'Make groups'}</button>
         <button class="btn" id="delev">Delete event</button><span id="confirm"></span>
       </div>
-      ${groupsOn ? `<p class="note">Foursomes balanced by handicap: each group gets a mix of low and high handicaps.</p><div class="groups">${groups.map((g, i) => `<div class="group"><h3>Group ${i + 1}${ev.time ? ' · ' + fmtTime(addMin(ev.time, i * 10)) : ''}</h3><ol>${g.map(p => `<li>${esc(p.name)} <small>${p.hcp !== '' && p.hcp != null ? esc(p.hcp) : '–'}</small></li>`).join('')}</ol></div>`).join('')}</div>` : ''}
     </section>` : '';
 
   $('view').innerHTML = `<div class="wrap two">
     <section class="card full">${statusPill(ev, ps.length)}<div style="margin-top:12px">${meter(inList.length, max)}</div>
       <div class="facts">${ev.fee ? `<div><b>Entry and stakes</b><span>${esc(ev.fee)}</span></div>` : ''}${ev.deadline ? `<div><b>Sign-ups close</b><span>${esc(fmtDay(ev.deadline))}</span></div>` : ''}${ev.time ? `<div><b>First tee</b><span>${esc(fmtTime(ev.time))}</span></div>` : ''}</div>
       ${ev.notes ? `<p class="notes">${esc(ev.notes)}</p>` : ''}</section>
+    ${own ? '' : teamsView(ev, inList)}
     <section class="card">${formHtml}</section>
     <section class="card"><h2>Who's playing</h2>${inList.length ? `<ol class="plist">${inList.map(row).join('')}</ol>` : '<div class="empty">Nobody yet. Be the first.</div>'}
       ${wait.length ? `<h3 style="margin-top:18px">Waitlist</h3><ol class="plist">${wait.map(row).join('')}</ol>` : ''}</section>
+    ${own ? teamBuilder(ev, inList) : ''}
     ${orgHtml}
   </div>`;
   bindEvent(ev);
+  bindTeams(ev, inList);
 }
-const addMin = (t, m) => { const [h, mm] = t.split(':').map(Number); const x = h * 60 + mm + m; return pad2(Math.floor(x / 60) % 24) + ':' + pad2(x % 60); };
 
 function bindEvent(ev) {
+  const own = store.supa ? !!ev.isOwner : organizer;
   const f = $('suf');
   if (f) f.addEventListener('submit', async e => {
     e.preventDefault();
@@ -353,7 +475,7 @@ function bindEvent(ev) {
     if (cur.players.some(p => p.name.toLowerCase() === name.toLowerCase())) { $('serr').textContent = name + ' is already on the list.'; return; }
     const hv = $('s-hcp').value.trim();
     $('ssave').disabled = true;
-    try { await store.addPlayer(ev.id, { name, hcp: hv === '' ? '' : +hv, note: $('s-note').value.trim(), by: me, at: new Date().toISOString() }); }
+    try { await store.addPlayer(ev.id, { name, hcp: hv === '' ? '' : +hv, note: $('s-note').value.trim(), by: me, at: new Date().toISOString() }); if (own && $('s-name')) { $('s-name').value = ''; $('s-hcp').value = ''; $('s-note').value = ''; $('ssave').disabled = false; $('s-name').focus(); } }
     catch (err) {
       $('ssave').disabled = false;
       const c = err && err.code;
@@ -366,7 +488,6 @@ function bindEvent(ev) {
     }
   });
   const t = $('toggle'); if (t) t.onclick = () => store.patchEvent(ev.id, { status: ev.status === 'closed' ? 'open' : 'closed' }).catch(() => {});
-  const g = $('mkgroups'); if (g) g.onclick = () => { groupsOn = !groupsOn; renderEvent(); };
   const cl = $('copylist'); if (cl) cl.onclick = () => {
     const ps = cur.players, max = +ev.max || 0;
     const line = (p, i) => (i + 1) + '. ' + p.name + (p.hcp !== '' && p.hcp != null ? ' (' + p.hcp + ')' : '');
