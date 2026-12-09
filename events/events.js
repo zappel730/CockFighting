@@ -126,7 +126,10 @@ function sbStore(sb, me, signedIn) {
     },
     async deleteEvent(id) { const { error } = await sb.from('events').delete().eq('id', id); if (error) throw fail(error); refresh(); },
     async addPlayer(id, p) {
-      const { data, error } = await sb.rpc('join_event', { p_event: id, p_name: p.name, p_handicap: p.hcp === '' ? null : p.hcp, p_note: p.note || null, p_tee: p.tee || null });
+      const args = { p_event: id, p_name: p.name, p_handicap: p.hcp === '' ? null : p.hcp, p_note: p.note || null, p_tee: p.tee || null };
+      let { data, error } = await sb.rpc('join_event', args);
+      // a database that hasn't been updated yet doesn't know about tees: sign up without them
+      if (error && error.code === 'PGRST202') { delete args.p_tee; ({ data, error } = await sb.rpc('join_event', args)); }
       if (error) throw fail(error);
       setToken(data.id, data.cancel_token); refresh();
     },
