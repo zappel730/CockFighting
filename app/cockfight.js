@@ -98,24 +98,45 @@
   // Games in an event. Older events stored one "skins" setting with a net flag; that becomes gross or net skins.
   function gamesNorm(g) {
     g = g || {};
-    const out = { team: g.team !== false, individual: g.individual !== false, gross: { on: false, carry: true }, net: { on: false, carry: true } };
-    if (g.skins && !g.gross && !g.net && g.skins.on) out[g.skins.net ? 'net' : 'gross'] = { on: true, carry: g.skins.carry !== false };
-    for (const k of ['gross', 'net']) if (g[k]) out[k] = { on: !!g[k].on, carry: g[k].carry !== false };
+    const out = { team: g.team !== false, individual: g.individual !== false, gross: { on: false, carry: true, mode: 'individual' }, net: { on: false, carry: true, mode: 'individual' } };
+    if (g.skins && !g.gross && !g.net && g.skins.on) out[g.skins.net ? 'net' : 'gross'] = { on: true, carry: g.skins.carry !== false, mode: 'individual' };
+    for (const k of ['gross', 'net']) if (g[k]) out[k] = { on: !!g[k].on, carry: g[k].carry !== false, mode: SKIN_MODES[g[k].mode] ? g[k].mode : 'individual' };
     return out;
   }
+  // How a skins game is played: each player on their own, each team's low score on the hole, or each team's scores added up.
+  const SKIN_MODES = { individual: 'Individual', best: 'Team best ball', combined: 'Team combined' };
   const DEFAULT_GAMES = gamesNorm({});
   // Which skins a player is in: 'both', 'gross', 'net' or 'none'. Players the organizer hasn't set are in every skins game.
   const skinsChoice = (setup, id) => ((setup && setup.skinsIn) || {})[id] || 'both';
   const inSkins = (setup, id, type) => { const c = skinsChoice(setup, id); return c === 'both' || c === type; };
 
   // One skins game for one round: lowest score on a hole wins it outright, ties carry over if the organizer chose that.
-  function skinsGame(P, si, net, carry, eligible) {
+  // mode 'best': each team's low score among its players in these skins. mode 'combined': each team's scores added up;
+  // a team plays only if all its players are in these skins, and a hole counts for it once they all have a score there.
+  // Team winners are keyed 'team-<n>', and members['team-<n>'] lists the players who share that team's skins money.
+  function skinsGame(P, si, net, carry, eligible, mode, teams) {
     const useNet = net && !holesProblem([], si) && si.length === HOLES;
-    const out = { holes: [], won: {}, carry: 0, net: !!net, ready: !net || useNet, total: 0 };
+    mode = SKIN_MODES[mode] ? mode : 'individual';
+    const team = mode !== 'individual', list = teams && Array.isArray(teams.list) ? teams.list.filter(t => t.length) : [];
+    const out = { holes: [], won: {}, carry: 0, net: !!net, mode, members: {}, ready: (!net || useNet) && (!team || list.length > 0), why: net && !useNet ? 'si' : team && !list.length ? 'teams' : null, total: 0 };
     if (!out.ready) return out;
+    const byId = Object.fromEntries(P.map(p => [p.id, p]));
+    const score = (p, h) => (p.strokes[h] ? p.strokes[h] - (useNet ? strokesOn(p.ph, Number(si[h])) : 0) : null);
+    const sides = team
+      ? list.map((ids, i) => ({ id: 'team-' + (i + 1), ps: ids.map(id => byId[id]).filter(p => p && eligible(p.id)), all: ids.every(id => eligible(id)) }))
+          .filter(t => t.ps.length && (mode === 'best' || t.all))
+      : [];
+    sides.forEach(t => { out.members[t.id] = t.ps.map(p => p.id); });
+    const entries = h => (team
+      ? sides.map(t => {
+          const v = t.ps.map(p => score(p, h));
+          if (mode === 'combined') return v.some(x => x == null) ? null : { id: t.id, s: v.reduce((a, x) => a + x, 0) };
+          const got = v.filter(x => x != null); return got.length ? { id: t.id, s: Math.min(...got) } : null;
+        }).filter(Boolean)
+      : P.filter(p => eligible(p.id) && p.strokes[h]).map(p => ({ id: p.id, s: score(p, h) })));
     let c = 0;
     for (let h = 0; h < HOLES; h++) {
-      const e = P.filter(p => eligible(p.id) && p.strokes[h]).map(p => ({ id: p.id, s: p.strokes[h] - (useNet ? strokesOn(p.ph, Number(si[h])) : 0) }));
+      const e = entries(h);
       if (!e.length) { out.holes.push({ hole: h + 1, winner: null, played: false }); continue; }
       const low = Math.min(...e.map(x => x.s)), w = e.filter(x => x.s === low);
       if (w.length === 1) {
@@ -181,8 +202,8 @@
 
     const G = gamesNorm(setup && setup.games);
     const skins = {
-      gross: G.gross.on ? skinsGame(P, si, false, G.gross.carry, id => inSkins(setup, id, 'gross')) : null,
-      net: G.net.on ? skinsGame(P, si, true, G.net.carry, id => inSkins(setup, id, 'net')) : null
+      gross: G.gross.on ? skinsGame(P, si, false, G.gross.carry, id => inSkins(setup, id, 'gross'), G.gross.mode, teams) : null,
+      net: G.net.on ? skinsGame(P, si, true, G.net.carry, id => inSkins(setup, id, 'net'), G.net.mode, teams) : null
     };
     return { players: P, byId, individual, team, skins, hasPar };
   }
@@ -310,10 +331,15 @@
       if (game === 'gross' || game === 'net') {
         const total = ls.reduce((a, l) => a + amountOf(l), 0);
         const games = (scope === 'all' ? results.rounds : [results.rounds[Number(scope.slice(1)) - 1]]).map(r => r.skins[game]).filter(Boolean);
-        const count = {}; games.forEach(g => Object.entries(g.won).forEach(([id, n]) => { count[id] = (count[id] || 0) + n; }));
+        const count = {}, members = {};
+        games.forEach(g => Object.entries(g.won).forEach(([id, n]) => { count[id] = (count[id] || 0) + n; if (g.members && g.members[id]) members[id] = g.members[id]; }));
         const skins = Object.values(count).reduce((a, n) => a + n, 0);
         if (!skins) unclaimed = money2(unclaimed + total);
-        Object.entries(count).sort((a, b) => b[1] - a[1]).forEach(([id, n]) => { const a = money2(total * n / skins); add(id, a); rows.push({ ids: [id], what: n + ' skin' + (n === 1 ? '' : 's'), amount: a }); });
+        Object.entries(count).sort((a, b) => b[1] - a[1]).forEach(([id, n]) => {
+          const a = money2(total * n / skins), ids = members[id] || [id];
+          ids.forEach(x => add(x, a / ids.length));
+          rows.push({ ids, team: members[id] ? Number(id.slice(5)) : null, what: n + ' skin' + (n === 1 ? '' : 's'), amount: a });
+        });
         groups.push({ game, scope, label, total: money2(total), perSkin: skins ? money2(total / skins) : null, rows });
         continue;
       }
@@ -342,7 +368,7 @@
     return { pots, groups, byPlayer, unclaimed, potUse, unsettled };
   }
 
-  const api = { RESULTS, DEFAULT_POINTS, DEFAULT_GAMES, QUOTA_BASE, HOLES, MIN, MAX, MAX_ROUNDS, TEE_LIMITS, GAME_NAMES, result, normalize, points, fmt, teeProblem, courseHandicap, quota,
+  const api = { RESULTS, DEFAULT_POINTS, DEFAULT_GAMES, QUOTA_BASE, HOLES, MIN, MAX, MAX_ROUNDS, TEE_LIMITS, GAME_NAMES, SKIN_MODES, result, normalize, points, fmt, teeProblem, courseHandicap, quota,
     playingHandicap, strokesOn, holesProblem, standings, round1, gamesNorm, skinsChoice, inSkins, cardsOf, roundsOf, eventResults, payouts, money2,
     TIEBREAKS, tiebreakOf, usesManual, rankRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

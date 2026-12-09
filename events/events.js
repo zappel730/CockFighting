@@ -332,10 +332,12 @@ function pointsForm(ev) {
       <label class="tchk"><input type="checkbox" id="g-team"${gamesOf(ev).team ? ' checked' : ''}> Team quota <span class="note" style="margin:0">(set the team format when you build teams)</span></label>
       <label class="tchk"><input type="checkbox" id="g-ind"${gamesOf(ev).individual ? ' checked' : ''}> Individual quota</label>
       <label class="tchk"><input type="checkbox" id="g-gross"${gamesOf(ev).gross.on ? ' checked' : ''}> Gross skins</label>
-      <div class="subopts" id="grossopts"${gamesOf(ev).gross.on ? '' : ' hidden'}><label class="tchk"><input type="checkbox" id="g-gcarry"${gamesOf(ev).gross.carry ? ' checked' : ''}> Ties carry over to the next hole</label></div>
+      <div class="subopts" id="grossopts"${gamesOf(ev).gross.on ? '' : ' hidden'}><label class="tchk"><input type="checkbox" id="g-gcarry"${gamesOf(ev).gross.carry ? ' checked' : ''}> Ties carry over to the next hole</label><label class="tchk" style="gap:8px">Played as <select id="g-gmode" class="mv" style="width:auto">${Object.entries(CF.SKIN_MODES).map(([m, n]) => `<option value="${m}"${gamesOf(ev).gross.mode === m ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <label class="tchk"><input type="checkbox" id="g-net"${gamesOf(ev).net.on ? ' checked' : ''}> Net skins <span class="note" style="margin:0">(uses the handicap allowance and stroke indexes)</span></label>
-      <div class="subopts" id="netopts"${gamesOf(ev).net.on ? '' : ' hidden'}><label class="tchk"><input type="checkbox" id="g-ncarry"${gamesOf(ev).net.carry ? ' checked' : ''}> Ties carry over to the next hole</label></div>
-      <p class="note" style="margin:4px 0 0">Choose who's in each skins game on the event page after people sign up.</p>
+      <div class="subopts" id="netopts"${gamesOf(ev).net.on ? '' : ' hidden'}><label class="tchk"><input type="checkbox" id="g-ncarry"${gamesOf(ev).net.carry ? ' checked' : ''}> Ties carry over to the next hole</label><label class="tchk" style="gap:8px">Played as <select id="g-nmode" class="mv" style="width:auto">${Object.entries(CF.SKIN_MODES).map(([m, n]) => `<option value="${m}"${gamesOf(ev).net.mode === m ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
+      <p class="note" style="margin:4px 0 0">Choose who's in each skins game on the event page after people sign up.
+        Team best ball: each team's low score on a hole. Team combined: each team's scores added up, and a team needs all its players in that skins game.
+        A team's skins money is split among its players. Team skins use the teams you build on the event page.</p>
     </div>
     <h3 class="ptsh" style="margin-top:18px">Buy-ins and payouts</h3>
     <div class="cols">
@@ -382,7 +384,7 @@ function readSetup() {
   if (bad === 'par') return { msg: 'Each hole’s par must be 3, 4, 5 or 6.' };
   if (bad === 'si') return { msg: 'Stroke indexes must use each number from 1 to 18 once.' };
   if (!par.length) return { msg: 'Enter the par for each hole. Points can\u2019t be counted without them.', el: document.querySelector('[data-par="0"]') };
-  const games = { team: $('g-team').checked, individual: $('g-ind').checked, gross: { on: $('g-gross').checked, carry: $('g-gcarry').checked }, net: { on: $('g-net').checked, carry: $('g-ncarry').checked } };
+  const games = { team: $('g-team').checked, individual: $('g-ind').checked, gross: { on: $('g-gross').checked, carry: $('g-gcarry').checked, mode: $('g-gmode').value }, net: { on: $('g-net').checked, carry: $('g-ncarry').checked, mode: $('g-nmode').value } };
   if (games.net.on && !si.length) return { msg: 'Net skins need the stroke index for each hole.', el: document.querySelector('[data-si="0"]') };
   const R = Number($('p-rounds').value) || 1;
   const mr = readMoney(games, R); if (mr.msg) return mr;
@@ -822,7 +824,8 @@ function indTable(rows) {
 }
 function skinsBlock(name, games, nm, carry) {
   if (!games.length) return '';
-  if (games.some(g => !g.ready)) return `<h3 class="lbh">${name}</h3><p class="note" style="margin-top:0">Net skins need the stroke index for each hole.</p>`;
+  if (games.some(g => !g.ready)) return `<h3 class="lbh">${name}</h3><p class="note" style="margin-top:0">${games.some(g => g.why === 'teams') ? 'Team skins start once the organizer builds teams.' : 'Net skins need the stroke index for each hole.'}</p>`;
+  const tnm = nm; nm = id => (/^team-\d+$/.test(id) ? `Team ${id.slice(5)}` : tnm(id));
   const count = {}; games.forEach(g => Object.entries(g.won).forEach(([id, n]) => { count[id] = (count[id] || 0) + n; }));
   const won = games.length === 1 ? games[0].holes.filter(h => h.winner) : [];
   const carrying = games.length === 1 ? games[0].carry : 0;
@@ -845,8 +848,9 @@ function leaderboard(ev, field, own) {
   let html = '';
   if (g.team && view.team.length) html += teamTable(view.team, nm, fmtTxt);
   if (g.individual && view.individual.length) html += indTable(view.individual);
-  if (g.gross.on) html += skinsBlock('Gross skins' + (lbTab === 'all' ? ', all rounds' : ''), skinGames('gross'), nm, g.gross.carry);
-  if (g.net.on) html += skinsBlock('Net skins' + (lbTab === 'all' ? ', all rounds' : ''), skinGames('net'), nm, g.net.carry);
+  const modeTxt = k => (g[k].mode === 'individual' ? '' : ' · ' + CF.SKIN_MODES[g[k].mode].toLowerCase());
+  if (g.gross.on) html += skinsBlock('Gross skins' + modeTxt('gross') + (lbTab === 'all' ? ', all rounds' : ''), skinGames('gross'), nm, g.gross.carry);
+  if (g.net.on) html += skinsBlock('Net skins' + modeTxt('net') + (lbTab === 'all' ? ', all rounds' : ''), skinGames('net'), nm, g.net.carry);
   if (g.gross.on || g.net.on) html += '<p class="note">Skins count the scores entered so far, so they can change until every group finishes.</p>';
   if (!RES.rounds[0].hasPar) html += `<p class="err" style="margin-top:12px">Points can't be counted until the organizer enters the par for each hole.</p>`;
   return `<section class="card full" id="lbcard"><div class="lbhead"><h2>Leaderboard</h2>${enter}</div>${tabs}

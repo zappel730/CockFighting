@@ -254,4 +254,40 @@ t('tiebreak: teams use the team card and total handicap', () => {
   assert.ok(r.rounds[0].team.every(x => x.pos));
 });
 
+t('team skins: best ball and combined', () => {
+  const card = first => { const c = Array(18).fill(null); c[0] = first; return c; };
+  const ps = [['a', 3], ['b', 6], ['c', 4], ['d', 4]].map(([id, f]) => ({ id, name: id.toUpperCase(), ch: 0, strokes: card(f) }));
+  const teams = { list: [['a', 'b'], ['c', 'd']], mode: 'combined' };
+  const st = mode => C.standings({ par: PAR, games: { gross: { on: true, mode } } }, ps, teams).skins.gross;
+  assert.deepStrictEqual(st('individual').won, { a: 1 });
+  assert.deepStrictEqual(st('best').won, { 'team-1': 1 });
+  assert.deepStrictEqual(st('combined').won, { 'team-2': 1 });   // 9 against 8
+  assert.deepStrictEqual(st('combined').members, { 'team-1': ['a', 'b'], 'team-2': ['c', 'd'] });
+  // D isn't in gross skins: team 2 can't play combined, and plays best ball with C alone
+  const out = { par: PAR, games: { gross: { on: true, mode: 'combined' } }, skinsIn: { d: 'none' } };
+  assert.deepStrictEqual(C.standings(out, ps, teams).skins.gross.won, { 'team-1': 1 });
+  out.games.gross.mode = 'best';
+  assert.deepStrictEqual(C.standings(out, ps, teams).skins.gross.members, { 'team-1': ['a', 'b'], 'team-2': ['c'] });
+  // no teams yet
+  const none = C.standings({ par: PAR, games: { gross: { on: true, mode: 'best' } } }, ps, null).skins.gross;
+  assert.strictEqual(none.ready, false); assert.strictEqual(none.why, 'teams');
+});
+t('team skins: net uses each player\'s strokes, money splits among the team', () => {
+  const si = PAR.map((_, i) => i + 1);
+  const card = first => { const c = Array(18).fill(null); c[0] = first; return c; };
+  const ps = [{ id: 'a', name: 'A', ch: 0, cards: [card(4)] }, { id: 'b', name: 'B', ch: 0, cards: [card(5)] }, { id: 'c', name: 'C', ch: 18, cards: [card(5)] }, { id: 'd', name: 'D', ch: 0, cards: [card(6)] }];
+  const setup = { par: PAR, si, games: { net: { on: true, mode: 'best' } }, money: { netBuyin: 10, lines: [{ game: 'net', scope: 'r1', unit: '%', value: 100 }] } };
+  const res = C.eventResults(setup, ps, { list: [['a', 'b'], ['c', 'd']], mode: 'combined' });
+  assert.deepStrictEqual(res.rounds[0].skins.net.won, {});   // A 4, C 5 net 4: tied
+  ps[0].cards[0][0] = 3;
+  const res2 = C.eventResults(setup, ps, { list: [['a', 'b'], ['c', 'd']], mode: 'combined' });
+  const pay = C.payouts(setup, ps, res2);
+  assert.deepStrictEqual(pay.groups[0].rows.map(r => [r.team, r.ids, r.amount]), [[1, ['a', 'b'], 40]]);
+  assert.strictEqual(pay.byPlayer.a.won, 20); assert.strictEqual(pay.byPlayer.b.won, 20); assert.strictEqual(pay.byPlayer.c.won, 0);
+});
+t('team skins: older events default to individual', () => {
+  assert.strictEqual(C.gamesNorm({ skins: { on: true, net: true } }).net.mode, 'individual');
+  assert.strictEqual(C.gamesNorm({ gross: { on: true, mode: 'nope' } }).gross.mode, 'individual');
+});
+
 console.log(n + ' tests passed');
