@@ -60,16 +60,28 @@ alter table public.signups add column if not exists tee text;
 alter table public.signups drop constraint if exists signups_tee_check;
 alter table public.signups add constraint signups_tee_check check (char_length(tee) <= 40);
 
--- Added later: live scoring. Scores are one row per player with 18 holes. Nobody reads or writes this table
--- directly: scores are read with get_event and entered with set_score.
+-- Added later: live scoring. Scores are one row per player per round, with 18 holes. Nobody reads or writes this
+-- table directly: scores are read with get_event and entered with set_score.
 alter table public.events add column if not exists live_scoring boolean not null default false;
 alter table public.events add column if not exists score_key uuid not null default gen_random_uuid();
 create table if not exists public.scores (
-  signup_id   uuid primary key references public.signups (id) on delete cascade,
+  signup_id   uuid not null references public.signups (id) on delete cascade,
   event_id    uuid not null references public.events (id) on delete cascade,
+  round       smallint not null default 1 check (round between 1 and 4),
   strokes     smallint[] not null default array_fill(null::smallint, array[18]) check (array_length(strokes, 1) = 18),
-  updated_at  timestamptz not null default now()
+  updated_at  timestamptz not null default now(),
+  primary key (signup_id, round)
 );
+-- databases made before rounds existed: add the round and key scores by player and round
+alter table public.scores add column if not exists round smallint not null default 1;
+alter table public.scores drop constraint if exists scores_round_check;
+alter table public.scores add constraint scores_round_check check (round between 1 and 4);
+do $$ begin
+  if exists (select 1 from pg_constraint c where c.conrelid = 'public.scores'::regclass and c.contype = 'p' and array_length(c.conkey, 1) = 1) then
+    alter table public.scores drop constraint scores_pkey;
+    alter table public.scores add primary key (signup_id, round);
+  end if;
+end $$;
 create index if not exists scores_event_idx on public.scores (event_id);
 alter table public.scores enable row level security;
 revoke all on public.scores from anon, authenticated;
@@ -121,7 +133,10 @@ as $$
     'live_scoring', e.live_scoring,
     'can_score', coalesce(e.owner_id = auth.uid(), false) or (e.live_scoring and p_key is not null and p_key = e.score_key),
     'score_key', case when e.owner_id = auth.uid() then e.score_key end,
-    'scores', coalesce((select jsonb_object_agg(sc.signup_id, to_jsonb(sc.strokes)) from public.scores sc where sc.event_id = e.id), '{}'::jsonb),
+    -- scores: { signup id: { round: [18 holes] } }
+    'scores', coalesce((select jsonb_object_agg(x.signup_id, x.rounds) from (
+        select sc.signup_id, jsonb_object_agg(sc.round, to_jsonb(sc.strokes)) as rounds
+        from public.scores sc where sc.event_id = e.id group by sc.signup_id) x), '{}'::jsonb),
     'signups', coalesce((
       select jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'handicap', s.handicap, 'note', s.note, 'tee', s.tee, 'created_at', s.created_at)
                        order by s.created_at, s.id)
@@ -179,8 +194,9 @@ begin
 end;
 $$;
 
--- Enter (or clear, with null) one player's score on one hole.
-create or replace function public.set_score(p_event uuid, p_signup uuid, p_hole int, p_strokes int, p_key uuid default null)
+-- Enter (or clear, with null) one player's score on one hole of one round.
+drop function if exists public.set_score(uuid, uuid, int, int, uuid);
+create or replace function public.set_score(p_event uuid, p_signup uuid, p_hole int, p_strokes int, p_key uuid default null, p_round int default 1)
 returns boolean
 language plpgsql volatile security definer set search_path = ''
 as $$
@@ -194,20 +210,21 @@ begin
   end if;
   if p_hole is null or p_hole not between 1 and 18 then raise exception 'bad_hole' using errcode = 'P0001'; end if;
   if p_strokes is not null and p_strokes not between 1 and 20 then raise exception 'bad_score' using errcode = 'P0001'; end if;
+  if p_round is null or p_round not between 1 and 4 then raise exception 'bad_round' using errcode = 'P0001'; end if;
   if not exists (select 1 from public.signups where id = p_signup and event_id = p_event) then
     raise exception 'player_not_found' using errcode = 'P0002';
   end if;
-  insert into public.scores (signup_id, event_id) values (p_signup, p_event) on conflict (signup_id) do nothing;
-  update public.scores set strokes[p_hole] = p_strokes, updated_at = now() where signup_id = p_signup;
+  insert into public.scores (signup_id, event_id, round) values (p_signup, p_event, p_round) on conflict (signup_id, round) do nothing;
+  update public.scores set strokes[p_hole] = p_strokes, updated_at = now() where signup_id = p_signup and round = p_round;
   return true;
 end;
 $$;
 
 revoke all on function public.get_event(uuid, uuid) from public;
-revoke all on function public.set_score(uuid, uuid, int, int, uuid) from public;
+revoke all on function public.set_score(uuid, uuid, int, int, uuid, int) from public;
 revoke all on function public.join_event(uuid, text, numeric, text, text) from public;
 revoke all on function public.leave_event(uuid, uuid) from public;
 grant execute on function public.get_event(uuid, uuid) to anon, authenticated;
-grant execute on function public.set_score(uuid, uuid, int, int, uuid) to anon, authenticated;
+grant execute on function public.set_score(uuid, uuid, int, int, uuid, int) to anon, authenticated;
 grant execute on function public.join_event(uuid, text, numeric, text, text) to anon, authenticated;
 grant execute on function public.leave_event(uuid, uuid) to anon, authenticated;

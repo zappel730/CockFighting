@@ -28,6 +28,9 @@ select 'hole 19 (expect bad_hole):'; select public.set_score('eeeeeeee-0000-0000
 select 'score 25 (expect bad_score):'; select public.set_score('eeeeeeee-0000-0000-0000-000000000001', (select (r->>'id')::uuid from j), 3, 25, 'cafecafe-0000-0000-0000-000000000001');
 select 'clear hole 2: ' || public.set_score('eeeeeeee-0000-0000-0000-000000000001', (select (r->>'id')::uuid from j), 2, null, 'cafecafe-0000-0000-0000-000000000001');
 select 'card now: ' || (public.get_event('eeeeeeee-0000-0000-0000-000000000001')->'scores'->>((select r->>'id' from j)));
+select 'round 2 hole 1: ' || public.set_score('eeeeeeee-0000-0000-0000-000000000001', (select (r->>'id')::uuid from j), 1, 6, 'cafecafe-0000-0000-0000-000000000001', 2);
+select 'round 5 (expect bad_round):'; select public.set_score('eeeeeeee-0000-0000-0000-000000000001', (select (r->>'id')::uuid from j), 1, 6, 'cafecafe-0000-0000-0000-000000000001', 5);
+select 'rounds now: ' || (public.get_event('eeeeeeee-0000-0000-0000-000000000001')->'scores'->((select r->>'id' from j)))::text;
 reset role;
 set role authenticated; set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 select 'other organizer without key (expect not_allowed):'; select public.set_score('eeeeeeee-0000-0000-0000-000000000001', (select (r->>'id')::uuid from j), 5, 5);

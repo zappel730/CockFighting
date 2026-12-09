@@ -132,15 +132,67 @@ t('skins: gross, carry-over', () => {
   const ps = [{ id: 'a', name: 'A', ch: 0, strokes: [4, 4, 3] }, { id: 'b', name: 'B', ch: 0, strokes: [4, 3, 2] }];
   const r = C.standings({ par: PAR, games: { skins: { on: true, carry: true } } }, ps, null);
   // hole 1 tie carries, hole 2 B wins 2, hole 3 B wins 1
-  assert.deepStrictEqual(r.skins.won, { b: 3 });
+  assert.deepStrictEqual(r.skins.gross.won, { b: 3 }); assert.strictEqual(r.skins.net, null);
   const nc = C.standings({ par: PAR, games: { skins: { on: true, carry: false } } }, ps, null);
-  assert.deepStrictEqual(nc.skins.won, { b: 2 });
+  assert.deepStrictEqual(nc.skins.gross.won, { b: 2 });
 });
 t('skins: net uses stroke index', () => {
   // hole 4 is SI 1: B (course hcp 1) gets a stroke, so B's 5 beats A's 5 net
   const s = n => { const a = Array(18).fill(null); a[3] = n; return a; };
   const ps = [{ id: 'a', name: 'A', ch: 0, strokes: s(5) }, { id: 'b', name: 'B', ch: 1, strokes: s(5) }];
-  assert.deepStrictEqual(C.standings({ par: PAR, si: SI, games: { skins: { on: true, net: true } } }, ps, null).skins.won, { b: 1 });
-  assert.deepStrictEqual(C.standings({ par: PAR, si: SI, games: { skins: { on: true, net: false } } }, ps, null).skins.won, {});
+  assert.deepStrictEqual(C.standings({ par: PAR, si: SI, games: { skins: { on: true, net: true } } }, ps, null).skins.net.won, { b: 1 });
+  assert.deepStrictEqual(C.standings({ par: PAR, si: SI, games: { skins: { on: true, net: false } } }, ps, null).skins.gross.won, {});
+  // both games at once, with B left out of gross skins
+  const both = C.standings({ par: PAR, si: SI, games: { gross: { on: true }, net: { on: true } }, skinsIn: { b: 'net' } }, ps, null);
+  assert.deepStrictEqual(both.skins.gross.won, { a: 1 }); assert.deepStrictEqual(both.skins.net.won, { b: 1 });
+  const none = C.standings({ par: PAR, si: SI, games: { gross: { on: true }, net: { on: true } }, skinsIn: { b: 'none' } }, ps, null);
+  assert.deepStrictEqual(none.skins.net.won, { a: 1 });
+});
+t('two rounds: each round and overall', () => {
+  const bog = PAR.map(p => p + 1);
+  const ps = [{ id: 'a', name: 'A', ch: 0, cards: [allPar(), bog] }, { id: 'b', name: 'B', ch: 18, cards: [bog, []] }];
+  const r = C.eventResults({ par: PAR, rounds: 2 }, ps, { list: [['a'], ['b']], mode: 'combined' });
+  assert.strictEqual(r.R, 2);
+  assert.strictEqual(r.rounds[0].byId.a.diff, 0); assert.strictEqual(r.rounds[1].byId.a.diff, -18);
+  const a = r.overall.individual.find(x => x.id === 'a'), b = r.overall.individual.find(x => x.id === 'b');
+  assert.strictEqual(a.diff, -18); assert.strictEqual(a.quota, 72); assert.strictEqual(a.total, 54); assert.strictEqual(a.thru, 36);
+  assert.strictEqual(b.diff, 0); assert.strictEqual(b.quota, 18);       // B hasn't started round 2
+  assert.deepStrictEqual(r.overall.individual.map(x => x.id), ['b', 'a']);
+  assert.deepStrictEqual(r.overall.team.map(t => [t.n, t.diff]), [[2, 0], [1, -18]]);
+});
+t('payouts: pots, places, ties, teams and skins', () => {
+  // 4 players, $20 buy-in = $80 pot. Individual: 1st 50%, 2nd $20. Team 1st 25%. Gross skins $10 buy-in for 3 players.
+  const bog = PAR.map(p => p + 1), cardB = allPar(); cardB[0] = 3;
+  const ps = [{ id: 'a', name: 'A', ch: 0, cards: [allPar()] }, { id: 'b', name: 'B', ch: 0, cards: [cardB] },
+    { id: 'c', name: 'C', ch: 0, cards: [allPar()] }, { id: 'd', name: 'D', ch: 18, cards: [bog] }];
+  const setup = { par: PAR, games: { gross: { on: true } }, skinsIn: { d: 'none' },
+    money: { buyin: 20, grossBuyin: 10, lines: [
+      { game: 'individual', scope: 'r1', place: 1, unit: '%', value: 50 }, { game: 'individual', scope: 'r1', place: 2, unit: '$', value: 20 },
+      { game: 'team', scope: 'r1', place: 1, unit: '%', value: 25 }, { game: 'gross', scope: 'r1', unit: '%', value: 100 }] } };
+  const teams = { list: [['a', 'b'], ['c', 'd']], mode: 'combined' };
+  const res = C.eventResults(setup, ps, teams), pay = C.payouts(setup, ps, res);
+  assert.deepStrictEqual(pay.pots, { main: 80, gross: 30, net: 0 });
+  // individual: B +2, then A, C, D all even (tied 2nd): the $20 for 2nd is split three ways
+  const ind = pay.groups.find(g => g.game === 'individual');
+  assert.deepStrictEqual(ind.rows.map(r => [r.place, r.ids[0], r.amount]), [['1', 'b', 40], ['T2', 'a', 6.67], ['T2', 'c', 6.67], ['T2', 'd', 6.67]]);
+  // team 1 (A+B, +2) wins $20, $10 each
+  assert.deepStrictEqual(pay.groups.find(g => g.game === 'team').rows.map(r => [r.team, r.amount]), [[1, 20]]);
+  // gross skins: B's birdie on 1 wins the only skin, worth the whole $30 pot
+  assert.deepStrictEqual(pay.groups.find(g => g.game === 'gross').rows.map(r => [r.ids[0], r.amount]), [['b', 30]]);
+  assert.deepStrictEqual(pay.byPlayer.b, { paid: 30, won: 80, net: 50 });
+  assert.deepStrictEqual(pay.byPlayer.d, { paid: 20, won: 6.67, net: -13.33 });
+  assert.deepStrictEqual(pay.byPlayer.a, { paid: 30, won: 16.67, net: -13.33 });
+  assert.deepStrictEqual(pay.potUse.find(p => p.pot === 'main'), { pot: 'main', size: 80, allocated: 80 });
+  // nobody playing yet: the money is unclaimed, nobody wins
+  const empty = ps.map(p => ({ id: p.id, name: p.name, ch: p.ch, cards: [[]] }));
+  const p0 = C.payouts(setup, empty, C.eventResults(setup, empty, teams));
+  assert.strictEqual(p0.unclaimed, 110); assert.strictEqual(p0.byPlayer.b.won, 0);
+});
+t('payouts: overall lines only with more than one round', () => {
+  const ps = [{ id: 'a', name: 'A', ch: 0, cards: [allPar(), allPar()] }];
+  const setup = { par: PAR, rounds: 2, money: { buyin: 10, lines: [{ game: 'individual', scope: 'all', place: 1, unit: '%', value: 100 }] } };
+  assert.strictEqual(C.payouts(setup, ps, C.eventResults(setup, ps, null)).byPlayer.a.won, 10);
+  const one = Object.assign({}, setup, { rounds: 1 });
+  assert.strictEqual(C.payouts(one, ps, C.eventResults(one, ps, null)).groups.length, 0);
 });
 console.log(n + ' tests passed');

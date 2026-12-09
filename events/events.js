@@ -23,6 +23,16 @@ const SK = 'cf.score.keys';
 function scoreKey(id) { try { return (JSON.parse(localStorage.getItem(SK)) || {})[id] || null; } catch (e) { return null; } }
 function rememberScoreKey(id, key) { try { const all = JSON.parse(localStorage.getItem(SK)) || {}; all[id] = key; localStorage.setItem(SK, JSON.stringify(all)); } catch (e) {} }
 const emptyCard = () => Array(18).fill(null);
+// A player's scorecards, one per round (up to 4). Accepts what each storage keeps: a list of cards, cards by round
+// number ({ "1": [...], "2": [...] }), or one card from before rounds existed.
+function normCards(x, legacy) {
+  const out = [];
+  if (Array.isArray(x)) { if (x.length && Array.isArray(x[0])) x.forEach((c, i) => { out[i] = c; }); else if (x.length) out[0] = x; }
+  else if (x && typeof x === 'object') Object.keys(x).forEach(k => { const i = Number(k) - 1; if (i >= 0 && i < 4) out[i] = x[k]; });
+  if (!out[0] && Array.isArray(legacy)) out[0] = legacy;
+  for (let i = 0; i < 4; i++) out[i] = Array.isArray(out[i]) ? out[i].slice(0, 18).concat(Array(Math.max(0, 18 - out[i].length)).fill(null)) : emptyCard();
+  return out;
+}
 
 /* ---------- storage: shared db, or this device as a fallback ---------- */
 function dbStore(db) {
@@ -42,7 +52,7 @@ function dbStore(db) {
     addPlayer: (id, p) => db.doc('events/' + id + '/players/' + newId()).set(p),
     updatePlayer: (id, pid, u) => db.doc('events/' + id + '/players/' + pid).update(u),
     removePlayer: (id, pid) => db.doc('events/' + id + '/players/' + pid).delete(),
-    setScore: (id, pid, hole, v, card) => db.doc('events/' + id + '/players/' + pid).update({ strokes: card })
+    setScore: (id, pid, round, hole, v, cards) => db.doc('events/' + id + '/players/' + pid).update({ cards: Object.fromEntries(cards.map((c, i) => [String(i + 1), c])) })
   };
 }
 function localStore() {
@@ -64,7 +74,7 @@ function localStore() {
     async addPlayer(id, p) { (data.players[id] = data.players[id] || {})[newId()] = p; emit(); },
     async updatePlayer(id, pid, u) { if (data.players[id] && data.players[id][pid]) Object.assign(data.players[id][pid], u); emit(); },
     async removePlayer(id, pid) { if (data.players[id]) delete data.players[id][pid]; emit(); },
-    async setScore(id, pid, hole, v) { const p = data.players[id] && data.players[id][pid]; if (!p) return; p.strokes = (p.strokes || emptyCard()).slice(); p.strokes[hole - 1] = v; emit(); }
+    async setScore(id, pid, round, hole, v) { const p = data.players[id] && data.players[id][pid]; if (!p) return; const c = normCards(p.cards, p.strokes); c[round - 1][hole - 1] = v; p.cards = c; delete p.strokes; emit(); }
   };
 }
 
@@ -105,7 +115,7 @@ function sbStore(sb, me, signedIn) {
       w.last = key;
       const mine = tokens();
       const ev = !error && data ? fromRow(data) : null;
-      const ps = ((!error && data && data.signups) || []).map(s => ({ id: s.id, name: s.name, hcp: s.handicap == null ? '' : +s.handicap, note: s.note || '', tee: s.tee || '', strokes: (data.scores && data.scores[s.id]) || emptyCard(), at: s.created_at, by: mine[s.id] ? me : null }));
+      const ps = ((!error && data && data.signups) || []).map(s => ({ id: s.id, name: s.name, hcp: s.handicap == null ? '' : +s.handicap, note: s.note || '', tee: s.tee || '', cards: normCards(data.scores && data.scores[s.id]), at: s.created_at, by: mine[s.id] ? me : null }));
       w.ev.forEach(f => f(ev, false)); w.pl.forEach(f => f(ps, false));
     }, 15000);
     return w;
@@ -130,7 +140,7 @@ function sbStore(sb, me, signedIn) {
       refresh(); return data.id;
     },
     async patchEvent(id, p) {
-      const u = {}; if ('status' in p) u.status = p.status; if ('teams' in p) u.teams = p.teams; if ('live' in p) u.live_scoring = p.live;
+      const u = {}; if ('status' in p) u.status = p.status; if ('teams' in p) u.teams = p.teams; if ('live' in p) u.live_scoring = p.live; if ('scoring' in p) u.scoring = p.scoring;
       const { error } = await sb.from('events').update(u).eq('id', id); if (error) throw fail(error); refresh();
     },
     async deleteEvent(id) { const { error } = await sb.from('events').delete().eq('id', id); if (error) throw fail(error); refresh(); },
@@ -146,8 +156,10 @@ function sbStore(sb, me, signedIn) {
       const row = {}; if ('tee' in u) row.tee = u.tee || null; if ('hcp' in u) row.handicap = u.hcp === '' ? null : u.hcp;
       const { error } = await sb.from('signups').update(row).eq('id', pid); if (error) throw fail(error); refresh();
     },
-    async setScore(eventId, pid, hole, v) {
-      const { error } = await sb.rpc('set_score', { p_event: eventId, p_signup: pid, p_hole: hole, p_strokes: v, p_key: scoreKey(eventId) });
+    async setScore(eventId, pid, round, hole, v) {
+      const args = { p_event: eventId, p_signup: pid, p_hole: hole, p_strokes: v, p_key: scoreKey(eventId), p_round: round };
+      let { error } = await sb.rpc('set_score', args);
+      if (error && error.code === 'PGRST202' && round === 1) { delete args.p_round; ({ error } = await sb.rpc('set_score', args)); }   // database not updated yet
       if (error) throw fail(error); refresh();
     },
     async removePlayer(eventId, pid) {
@@ -253,10 +265,13 @@ function bindAuth() {
 /* ---------- Cock Fight points ---------- */
 const CF = window.Cockfight;
 const pointsOf = ev => CF.normalize(ev && ev.scoring && ev.scoring.points);
-const gamesOf = ev => { const g = (ev && ev.scoring && ev.scoring.games) || {}; return { team: g.team !== false, individual: g.individual !== false, skins: Object.assign({}, CF.DEFAULT_GAMES.skins, g.skins) }; };
+const gamesOf = ev => CF.gamesNorm(ev && ev.scoring && ev.scoring.games);
+const roundsOf = ev => CF.roundsOf(ev && ev.scoring);
+const moneyOf = ev => (ev && ev.scoring && ev.scoring.money) || {};
 const allowOf = ev => { const a = ev && ev.scoring && ev.scoring.allowance; return a === 0 || a ? Number(a) : 100; };
 // Everything the scoring engine needs from the event.
-const setupOf = ev => ({ points: pointsOf(ev), allowance: allowOf(ev), par: (ev.scoring && ev.scoring.par) || [], si: (ev.scoring && ev.scoring.si) || [], games: gamesOf(ev) });
+const setupOf = ev => ({ points: pointsOf(ev), allowance: allowOf(ev), par: (ev.scoring && ev.scoring.par) || [], si: (ev.scoring && ev.scoring.si) || [], games: gamesOf(ev),
+  rounds: roundsOf(ev), skinsIn: (ev.scoring && ev.scoring.skinsIn) || {}, money: moneyOf(ev) });
 const teesOf = ev => (ev && ev.scoring && Array.isArray(ev.scoring.tees) ? ev.scoring.tees.filter(t => !CF.teeProblem(t)) : []);
 const isCF = ev => (ev.games || []).includes('cockfight');
 // Adds each player's tees, course handicap and quota (when the event is a Cock Fight with tees set up).
@@ -307,17 +322,30 @@ function pointsForm(ev) {
     <h3 class="ptsh" style="margin-top:18px">Holes</h3>
     <p class="note" style="margin:0 0 10px">Par for each hole is needed to count points. Stroke index (1 = hardest hole) is only needed for net skins. You can fill these in later.</p>
     ${holesGrid(ev)}
+    <h3 class="ptsh" style="margin-top:18px">Rounds</h3>
+    <div class="cols"><div><label for="p-rounds">Number of rounds</label><select id="p-rounds">${[1, 2, 3, 4].map(n => `<option value="${n}"${roundsOf(ev) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></div></div>
+    <p class="note" style="margin:6px 0 0">Every round uses the same holes. With more than one round you can pay out each round, the overall total, or both.</p>
     <h3 class="ptsh" style="margin-top:18px">Games in this event</h3>
     <div class="gopts">
       <label class="tchk"><input type="checkbox" id="g-team"${gamesOf(ev).team ? ' checked' : ''}> Team quota <span class="note" style="margin:0">(set the team format when you build teams)</span></label>
       <label class="tchk"><input type="checkbox" id="g-ind"${gamesOf(ev).individual ? ' checked' : ''}> Individual quota</label>
-      <label class="tchk"><input type="checkbox" id="g-skins"${gamesOf(ev).skins.on ? ' checked' : ''}> Skins</label>
-      <div class="subopts" id="skinopts"${gamesOf(ev).skins.on ? '' : ' hidden'}>
-        <label class="tchk"><input type="radio" name="g-sknet" value="gross"${gamesOf(ev).skins.net ? '' : ' checked'}> Gross</label>
-        <label class="tchk"><input type="radio" name="g-sknet" value="net"${gamesOf(ev).skins.net ? ' checked' : ''}> Net (uses the handicap allowance and stroke indexes)</label>
-        <label class="tchk"><input type="checkbox" id="g-carry"${gamesOf(ev).skins.carry ? ' checked' : ''}> Ties carry over to the next hole</label>
-      </div>
+      <label class="tchk"><input type="checkbox" id="g-gross"${gamesOf(ev).gross.on ? ' checked' : ''}> Gross skins</label>
+      <div class="subopts" id="grossopts"${gamesOf(ev).gross.on ? '' : ' hidden'}><label class="tchk"><input type="checkbox" id="g-gcarry"${gamesOf(ev).gross.carry ? ' checked' : ''}> Ties carry over to the next hole</label></div>
+      <label class="tchk"><input type="checkbox" id="g-net"${gamesOf(ev).net.on ? ' checked' : ''}> Net skins <span class="note" style="margin:0">(uses the handicap allowance and stroke indexes)</span></label>
+      <div class="subopts" id="netopts"${gamesOf(ev).net.on ? '' : ' hidden'}><label class="tchk"><input type="checkbox" id="g-ncarry"${gamesOf(ev).net.carry ? ' checked' : ''}> Ties carry over to the next hole</label></div>
+      <p class="note" style="margin:4px 0 0">Choose who's in each skins game on the event page after people sign up.</p>
     </div>
+    <h3 class="ptsh" style="margin-top:18px">Buy-ins and payouts</h3>
+    <div class="cols">
+      <div><label for="m-buy">Buy-in per player ($)</label><input type="number" id="m-buy" min="0" step="1" inputmode="decimal" value="${esc(moneyOf(ev).buyin ?? '')}"></div>
+      <div id="m-gbw"><label for="m-gbuy">Gross skins buy-in ($)</label><input type="number" id="m-gbuy" min="0" step="1" inputmode="decimal" value="${esc(moneyOf(ev).grossBuyin ?? '')}"></div>
+      <div id="m-nbw"><label for="m-nbuy">Net skins buy-in ($)</label><input type="number" id="m-nbuy" min="0" step="1" inputmode="decimal" value="${esc(moneyOf(ev).netBuyin ?? '')}"></div>
+    </div>
+    <p class="note" style="margin:6px 0 10px">Players in a skins game pay its buy-in on top. Leave a skins buy-in empty to pay those skins out of the main pot.
+      A percent is a share of that game's pot. Skins money is split by skins won. Ties share the money for the places they cover.</p>
+    <div id="payrows">${(Array.isArray(moneyOf(ev).lines) ? moneyOf(ev).lines : []).map(l => payRow(l, roundsOf(ev))).join('')}</div>
+    <button type="button" class="btn sm" id="payadd">Add a payout</button>
+    <p class="note" id="paysum" style="margin:8px 0 0"></p>
     <h3 class="ptsh" style="margin-top:18px">Points per hole</h3>
     <p class="note" style="margin:0 0 10px">Points each player earns for their score on a hole. Use minus numbers to take points away.</p>
     <div class="ptsgrid">${CF.RESULTS.map(([k, n]) => `<div><label for="p-${k}">${esc(n)}</label><input type="number" id="p-${k}" data-pt="${k}" step="0.5" min="${CF.MIN}" max="${CF.MAX}" inputmode="decimal" value="${pts[k]}"></div>`).join('')}</div>
@@ -345,9 +373,52 @@ function readSetup() {
   const bad = CF.holesProblem(par, si);
   if (bad === 'par') return { msg: 'Each hole’s par must be 3, 4, 5 or 6.' };
   if (bad === 'si') return { msg: 'Stroke indexes must use each number from 1 to 18 once.' };
-  const skins = { on: $('g-skins').checked, net: (document.querySelector('input[name=g-sknet]:checked') || {}).value === 'net', carry: $('g-carry').checked };
-  if (skins.on && skins.net && !si.length) return { msg: 'Net skins need the stroke index for each hole.' };
-  return { setup: { allowance: Math.round(allowance), par, si, games: { team: $('g-team').checked, individual: $('g-ind').checked, skins } } };
+  if (!par.length) return { msg: 'Enter the par for each hole. Points can\u2019t be counted without them.', el: document.querySelector('[data-par="0"]') };
+  const games = { team: $('g-team').checked, individual: $('g-ind').checked, gross: { on: $('g-gross').checked, carry: $('g-gcarry').checked }, net: { on: $('g-net').checked, carry: $('g-ncarry').checked } };
+  if (games.net.on && !si.length) return { msg: 'Net skins need the stroke index for each hole.', el: document.querySelector('[data-si="0"]') };
+  const R = Number($('p-rounds').value) || 1;
+  const mr = readMoney(games, R); if (mr.msg) return mr;
+  return { setup: { allowance: Math.round(allowance), par, si, games, rounds: R, money: mr.money } };
+}
+function payWhen(sel, R) {
+  return [...Array(R)].map((_, i) => `<option value="r${i + 1}"${sel === 'r' + (i + 1) ? ' selected' : ''}>${R > 1 ? 'Round ' + (i + 1) : 'The round'}</option>`).join('') + (R > 1 ? `<option value="all"${sel === 'all' ? ' selected' : ''}>Overall</option>` : '');
+}
+function payRow(l = {}, R = 1) {
+  const g = l.game || 'individual', skin = g === 'gross' || g === 'net';
+  return `<div class="payrow">
+    <div><label>Game</label><select data-pf="game">${Object.entries(CF.GAME_NAMES).map(([k, n]) => `<option value="${k}"${g === k ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
+    <div><label>When</label><select data-pf="scope">${payWhen(l.scope || 'r1', R)}</select></div>
+    <div class="pplace${skin ? ' off' : ''}"><label>Place</label><input type="number" data-pf="place" min="1" max="50" step="1" inputmode="numeric" value="${esc(l.place || 1)}"></div>
+    <div><label>Amount</label><input type="number" data-pf="value" min="0" step="0.01" inputmode="decimal" value="${esc(l.value ?? '')}"></div>
+    <div><label>In</label><select data-pf="unit"><option value="%"${l.unit === '$' ? '' : ' selected'}>% of pot</option><option value="$"${l.unit === '$' ? ' selected' : ''}>$</option></select></div>
+    <button type="button" class="btn sm" data-pdel aria-label="Remove this payout">Remove</button></div>`;
+}
+function readMoney(games, R) {
+  const amt = id => { const v = $(id).value.trim(); return v === '' ? null : Number(v); };
+  const buyin = amt('m-buy'), grossBuyin = games.gross.on ? amt('m-gbuy') : null, netBuyin = games.net.on ? amt('m-nbuy') : null;
+  for (const [v, n] of [[buyin, 'Buy-in'], [grossBuyin, 'Gross skins buy-in'], [netBuyin, 'Net skins buy-in']]) if (v != null && !(v >= 0 && v <= 100000)) return { msg: `${n} must be a dollar amount.` };
+  const lines = [];
+  for (const r of document.querySelectorAll('.payrow')) {
+    const f = k => r.querySelector(`[data-pf=${k}]`).value.trim();
+    const l = { game: f('game'), scope: f('scope'), unit: f('unit'), value: Number(f('value')) };
+    if (f('value') === '') continue;
+    const name = CF.GAME_NAMES[l.game];
+    if (!(l.value > 0)) return { msg: `${name}: the amount must be more than 0.`, el: r.querySelector('[data-pf=value]') };
+    if (l.unit === '%' && l.value > 100) return { msg: `${name}: a percent can't be more than 100.`, el: r.querySelector('[data-pf=value]') };
+    if (l.game === 'team' && !games.team || l.game === 'individual' && !games.individual || l.game === 'gross' && !games.gross.on || l.game === 'net' && !games.net.on) return { msg: `${name} isn't turned on above, so it can't have a payout.` };
+    if (l.game !== 'gross' && l.game !== 'net') {
+      const pl = Number(f('place'));
+      if (!(Number.isInteger(pl) && pl >= 1 && pl <= 50)) return { msg: `${name}: the place must be a whole number from 1 to 50.`, el: r.querySelector('[data-pf=place]') };
+      l.place = pl;
+    }
+    lines.push(l);
+  }
+  // percents taken from the same pot can't add up to more than 100
+  const potOf = g => (g === 'gross' && grossBuyin ? 'gross skins' : g === 'net' && netBuyin ? 'net skins' : 'main');
+  const pct = {}; lines.filter(l => l.unit === '%').forEach(l => { pct[potOf(l.game)] = (pct[potOf(l.game)] || 0) + l.value; });
+  for (const [pot, v] of Object.entries(pct)) if (v > 100.001) return { msg: `Payouts from the ${pot} pot add up to ${Math.round(v * 100) / 100}%, more than 100%.` };
+  const keep = x => (x == null ? null : Math.round(x * 100) / 100);
+  return { money: { buyin: keep(buyin), grossBuyin: keep(grossBuyin), netBuyin: keep(netBuyin), lines }, pct };
 }
 function readPoints() {
   const raw = {}; document.querySelectorAll('[data-pt]').forEach(i => { raw[i.dataset.pt] = i.value.trim(); });
@@ -384,7 +455,19 @@ function renderForm(editId) {
   </form></section></div>`;
   $('f-name').focus();
   document.querySelectorAll('input[name=g]').forEach(c => c.addEventListener('change', () => { $('ptsbox').hidden = !document.querySelector('input[name=g][value=cockfight]').checked; }));
-  $('g-skins').onchange = () => { $('skinopts').hidden = !$('g-skins').checked; };
+  const showSkins = () => { $('grossopts').hidden = $('m-gbw').hidden = !$('g-gross').checked; $('netopts').hidden = $('m-nbw').hidden = !$('g-net').checked; };
+  $('g-gross').onchange = $('g-net').onchange = showSkins; showSkins();
+  const paySum = () => {
+    const g = { team: true, individual: true, gross: { on: $('g-gross').checked }, net: { on: $('g-net').checked } };
+    const r = readMoney(g, Number($('p-rounds').value) || 1);
+    $('paysum').textContent = r.pct ? Object.entries(r.pct).map(([pot, v]) => `${Math.round(v * 100) / 100}% of the ${pot} pot is paid out.`).join(' ') : '';
+  };
+  $('payadd').onclick = () => { $('payrows').insertAdjacentHTML('beforeend', payRow({}, Number($('p-rounds').value) || 1)); $('payrows').lastElementChild.querySelector('select').focus(); };
+  $('payrows').addEventListener('click', e => { const d = e.target.closest('[data-pdel]'); if (d) { d.closest('.payrow').remove(); paySum(); } });
+  $('payrows').addEventListener('change', e => { if (e.target.dataset.pf === 'game') { const r = e.target.closest('.payrow'); r.querySelector('.pplace').classList.toggle('off', ['gross', 'net'].includes(e.target.value)); } paySum(); });
+  $('payrows').addEventListener('input', paySum);
+  $('p-rounds').onchange = () => { const R = Number($('p-rounds').value) || 1; document.querySelectorAll('[data-pf=scope]').forEach(sel => { const v = sel.value; sel.innerHTML = payWhen(v === 'all' && R === 1 ? 'r1' : Number(v.slice(1)) > R ? 'r' + R : v, R); }); };
+  paySum();
   const parTotal = () => { const v = [...document.querySelectorAll('[data-par]')].map(i => Number(i.value) || 0); const t = v.reduce((x, y) => x + y, 0); $('partotal').textContent = t ? `Par: out ${v.slice(0, 9).reduce((x, y) => x + y, 0)}, in ${v.slice(9).reduce((x, y) => x + y, 0)}, total ${t}` : ''; };
   document.querySelectorAll('[data-par]').forEach(i => i.addEventListener('input', parTotal)); parTotal();
   $('teeadd').onclick = () => { $('teerows').insertAdjacentHTML('beforeend', teeRow()); $('teerows').lastElementChild.querySelector('input').focus(); };
@@ -401,14 +484,14 @@ function renderForm(editId) {
     const tr = readTees();
     if (!$('ptsbox').hidden) {
       if (tr.msg) { fail(tr.msg); if (tr.bad) tr.bad.focus(); return; }
-      const sr = readSetup(); if (sr.msg) return fail(sr.msg, sr.focus);
+      const sr = readSetup(); if (sr.msg) { fail(sr.msg, sr.focus); if (sr.el) sr.el.focus(); return; }
       if (pr.bad) return fail(pr.range ? `Points for ${pr.name} must be between ${CF.MIN} and ${CF.MAX}.` : `Enter the points for ${pr.name}.`, 'p-' + pr.bad);
     }
     const data = Object.assign({}, editId ? events.find(x => x.id === editId) : {}, {
       name, date, deadline, time: v('f-time'), course: v('f-course'), fee: v('f-fee'), notes: $('f-notes').value.trim(),
       max: Math.min(1000, Math.max(0, parseInt(v('f-max'), 10) || 0)), games: [...document.querySelectorAll('input[name=g]:checked')].map(x => x.value)
     });
-    if (data.games.includes('cockfight')) data.scoring = Object.assign({ points: pr.points, tees: tr.tees }, readSetup().setup);
+    if (data.games.includes('cockfight')) data.scoring = Object.assign({}, data.scoring, { points: pr.points, tees: tr.tees }, readSetup().setup);
     delete data.id;
     if (!editId) Object.assign(data, { status: 'open', createdBy: me, createdAt: new Date().toISOString() });
     $('fsave').disabled = true;
@@ -424,10 +507,10 @@ function openEvent(id) {
   if (cur.id === id) return renderCur();
   cur.unsubs.forEach(u => u());
   cur = { id, ev: undefined, players: [], unsubs: [], loaded: false };
-  tb = null;
+  tb = null; lbTab = null;
   const timer = setTimeout(() => { if (!cur.loaded) { const n = $('evload'); if (n) n.textContent = 'Can’t reach this event yet. It will appear when the connection returns.'; } }, 10000);
   cur.unsubs.push(store.event(id, (ev, cache) => { cur.ev = ev; if (!cache) { cur.loaded = true; clearTimeout(timer); } if (route().id === id) renderCur(); }, () => { cur.loaded = true; clearTimeout(timer); cur.ev = cur.ev || null; renderCur(); }));
-  cur.unsubs.push(store.players(id, ps => { cur.players = sortPlayers(ps); if (route().id === id) renderCur(); }, () => {}));
+  cur.unsubs.push(store.players(id, ps => { cur.players = sortPlayers(ps).map(p => Object.assign({}, p, { cards: normCards(p.cards, p.strokes) })); if (route().id === id) renderCur(); }, () => {}));
   renderCur();
 }
 
@@ -627,15 +710,18 @@ function renderEvent() {
       ${(ev.games || []).includes('cockfight') ? pointsView(ev) : ''}
       ${ev.notes ? `<p class="notes">${esc(ev.notes)}</p>` : ''}</section>
     ${isCF(ev) ? leaderboard(ev, inList, own) : ''}
+    ${isCF(ev) ? moneyCard(ev, inList, own) : ''}
     ${own ? '' : teamsView(ev, inList)}
     <section class="card">${formHtml}</section>
     <section class="card"><h2>Who's playing</h2>${inList.length ? `<ol class="plist">${inList.map(row).join('')}</ol>` : '<div class="empty">Nobody yet. Be the first.</div>'}
       ${wait.length ? `<h3 style="margin-top:18px">Waitlist</h3><ol class="plist">${wait.map(row).join('')}</ol>` : ''}</section>
     ${own ? teamBuilder(ev, inList) : ''}
+    ${own && isCF(ev) ? skinsEntries(ev, inList) : ''}
     ${orgHtml}
   </div>`;
   bindEvent(ev);
   bindTeams(ev, inList);
+  bindCockfight(ev);
 }
 
 function bindEvent(ev) {
@@ -693,45 +779,106 @@ const thruText = n => (n >= 18 ? 'F' : n ? String(n) : '–');
 function positions(rows) {   // "T2" for ties
   return rows.map((r, i) => { const same = rows.filter(x => x.diff === r.diff && x.thru !== 0).length > 1; const first = rows.findIndex(x => x.diff === r.diff); return r.diff == null || r.thru === 0 ? '' : (same ? 'T' : '') + (first + 1); });
 }
-function standingsFor(ev, field) {
+function resultsFor(ev, field) {
   const st = savedTeams(ev);
   const teams = st ? { list: cleanList(st.list, field).filter(t => t.length), mode: st.mode, count: st.size > 2 ? st.count : 1 } : null;
-  return CF.standings(setupOf(ev), field.map(p => ({ id: p.id, name: p.name, ch: p.ch, strokes: p.strokes })), teams);
+  return CF.eventResults(setupOf(ev), field.map(p => ({ id: p.id, name: p.name, ch: p.ch, cards: p.cards })), teams);
 }
-const anyScores = field => field.some(p => (p.strokes || []).some(v => v));
+const anyScores = field => field.some(p => (p.cards || []).some(c => (c || []).some(v => v)));
+const usd = v => '$' + (Math.round(v * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: Number.isInteger(Math.round(v * 100) / 100) ? 0 : 2, maximumFractionDigits: 2 });
+let lbTab = null;   // which round the leaderboard shows ('r1'.. or 'all')
+
+function teamTable(rows, nm, label) {
+  const pos = positions(rows);
+  return `<h3 class="lbh">Teams <small>${esc(label)}</small></h3><div class="lbwrap"><table class="lb"><thead><tr><th>Pos</th><th>Team</th><th>Thru</th><th>Pts</th><th>Quota</th><th>+/−</th></tr></thead><tbody>
+    ${rows.map((t, i) => `<tr><td>${pos[i]}</td><td><b>Team ${t.n}</b><span class="lbsub">${t.ids.map(nm).join(', ')}</span></td><td>${thruText(t.thru)}</td><td>${t.thru ? t.total ?? '–' : '–'}</td><td>${t.quota ?? '–'}</td><td class="df ${t.thru ? diffCls(t.diff) : ''}">${t.thru ? fmtDiff(t.diff) : '–'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function indTable(rows) {
+  const pos = positions(rows);
+  return `<h3 class="lbh">Individual</h3><div class="lbwrap"><table class="lb"><thead><tr><th>Pos</th><th>Player</th><th>Thru</th><th>Pts</th><th>Quota</th><th>+/−</th></tr></thead><tbody>
+    ${rows.map((p, i) => `<tr><td>${pos[i]}</td><td><b>${esc(p.name)}</b></td><td>${thruText(p.thru)}</td><td>${p.total}</td><td>${p.quota}</td><td class="df ${diffCls(p.diff)}">${fmtDiff(p.diff)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function skinsBlock(name, games, nm, carry) {
+  if (!games.length) return '';
+  if (games.some(g => !g.ready)) return `<h3 class="lbh">${name}</h3><p class="note" style="margin-top:0">Net skins need the stroke index for each hole.</p>`;
+  const count = {}; games.forEach(g => Object.entries(g.won).forEach(([id, n]) => { count[id] = (count[id] || 0) + n; }));
+  const won = games.length === 1 ? games[0].holes.filter(h => h.winner) : [];
+  const carrying = games.length === 1 ? games[0].carry : 0;
+  return `<h3 class="lbh">${name} <small>${carry ? 'Ties carry over' : 'No carry-overs'}</small></h3>
+    ${Object.keys(count).length ? `<div class="ptschips">${Object.entries(count).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<span class="ptchip">${nm(id)} <strong>${n}</strong></span>`).join('')}</div>` : '<p class="note" style="margin-top:0">No skins won yet.</p>'}
+    ${won.length ? `<p class="note">${won.map(h => `Hole ${h.hole}: ${nm(h.winner)}${h.value > 1 ? ` (${h.value} skins)` : ''}`).join(' · ')}</p>` : ''}
+    ${carrying ? `<p class="note">${carrying} skin${carrying === 1 ? '' : 's'} carrying over.</p>` : ''}`;
+}
 function leaderboard(ev, field, own) {
   const g = gamesOf(ev), can = store.supa ? ev.canScore : own || ev.live, scored = anyScores(field);
   const enter = can ? `<a class="btn gold sm" href="#score-${esc(ev.id)}">Enter scores</a>` : '';
   if (!scored) return ev.live || own ? `<section class="card full"><div class="lbhead"><h2>Leaderboard</h2>${enter}</div><div class="empty">No scores yet.${ev.live ? ' They show up here as groups enter them.' : ''}</div></section>` : '';
-  const S = standingsFor(ev, field), nm = id => esc(S.byId[id].name);
-  const st = savedTeams(ev);
+  const RES = resultsFor(ev, field), R = RES.R, byId = Object.fromEntries(field.map(p => [p.id, p])), nm = id => esc(byId[id] ? byId[id].name : '?');
+  const started = RES.rounds.map(r => r.players.some(p => p.thru));
+  if (!lbTab || (lbTab !== 'all' && Number(lbTab.slice(1)) > R) || (lbTab === 'all' && R === 1)) lbTab = R > 1 && started.filter(Boolean).length > 1 ? 'all' : 'r' + (Math.max(0, started.lastIndexOf(true)) + 1);
+  const tabs = R > 1 ? `<div class="seg lbtabs" role="group" aria-label="Round">${RES.rounds.map((_, i) => `<button class="btn sm ${lbTab === 'r' + (i + 1) ? 'pri' : ''}" data-lbtab="r${i + 1}" aria-pressed="${lbTab === 'r' + (i + 1)}">Round ${i + 1}</button>`).join('')}<button class="btn sm ${lbTab === 'all' ? 'pri' : ''}" data-lbtab="all" aria-pressed="${lbTab === 'all'}">Overall</button></div>` : '';
+  const st = savedTeams(ev), fmtTxt = st && st.mode === 'best' ? `Better ball, best ${st.size > 2 ? st.count : 1} of ${st.size}` : 'Combined';
+  const view = lbTab === 'all' ? RES.overall : RES.rounds[Number(lbTab.slice(1)) - 1];
+  const skinGames = type => (lbTab === 'all' ? RES.rounds : [view]).map(r => r.skins[type]).filter(Boolean);
   let html = '';
-  if (g.team && S.team.length) {
-    const pos = positions(S.team), fmtTxt = st && st.mode === 'best' ? `Better ball, best ${st.size > 2 ? st.count : 1} of ${st.size}` : 'Combined';
-    html += `<h3 class="lbh">Teams <small>${esc(fmtTxt)}</small></h3><div class="lbwrap"><table class="lb"><thead><tr><th>Pos</th><th>Team</th><th>Thru</th><th>Pts</th><th>Quota</th><th>+/−</th></tr></thead><tbody>
-      ${S.team.map((t, i) => `<tr><td>${pos[i]}</td><td><b>Team ${t.n}</b><span class="lbsub">${t.ids.map(nm).join(', ')}</span></td><td>${thruText(t.thru)}</td><td>${t.thru ? t.total ?? '–' : '–'}</td><td>${t.quota ?? '–'}</td><td class="df ${t.thru ? diffCls(t.diff) : ''}">${t.thru ? fmtDiff(t.diff) : '–'}</td></tr>`).join('')}</tbody></table></div>`;
-  }
-  if (g.individual && S.individual.length) {
-    const pos = positions(S.individual);
-    html += `<h3 class="lbh">Individual</h3><div class="lbwrap"><table class="lb"><thead><tr><th>Pos</th><th>Player</th><th>Thru</th><th>Pts</th><th>Quota</th><th>+/−</th></tr></thead><tbody>
-      ${S.individual.map((p, i) => `<tr><td>${pos[i]}</td><td><b>${esc(p.name)}</b></td><td>${thruText(p.thru)}</td><td>${p.total}</td><td>${p.quota}</td><td class="df ${diffCls(p.diff)}">${fmtDiff(p.diff)}</td></tr>`).join('')}</tbody></table></div>`;
-  }
-  if (g.skins.on) {
-    const won = S.skins.holes.filter(h => h.winner), counts = Object.entries(S.skins.won).sort((a, b) => b[1] - a[1]);
-    html += `<h3 class="lbh">Skins <small>${S.skins.net ? 'Net' : 'Gross'}${g.skins.carry ? ', ties carry over' : ''}</small></h3>
-      ${won.length ? `<div class="ptschips">${counts.map(([id, n]) => `<span class="ptchip">${nm(id)} <strong>${n}</strong></span>`).join('')}</div>
-      <p class="note">${won.map(h => `Hole ${h.hole}: ${nm(h.winner)}${h.value > 1 ? ` (${h.value} skins)` : ''}`).join(' · ')}</p>` : '<p class="note" style="margin-top:0">No skins won yet.</p>'}
-      ${S.skins.carry ? `<p class="note">${S.skins.carry} skin${S.skins.carry === 1 ? '' : 's'} carrying over.</p>` : ''}
-      <p class="note">Skins count the scores entered so far, so they can change until every group finishes.</p>`;
-  }
-  if (!S.hasPar) html += `<p class="err" style="margin-top:12px">Points can't be counted until the organizer enters the par for each hole.</p>`;
-  return `<section class="card full"><div class="lbhead"><h2>Leaderboard</h2>${enter}</div>
+  if (g.team && view.team.length) html += teamTable(view.team, nm, fmtTxt);
+  if (g.individual && view.individual.length) html += indTable(view.individual);
+  if (g.gross.on) html += skinsBlock('Gross skins' + (lbTab === 'all' ? ', all rounds' : ''), skinGames('gross'), nm, g.gross.carry);
+  if (g.net.on) html += skinsBlock('Net skins' + (lbTab === 'all' ? ', all rounds' : ''), skinGames('net'), nm, g.net.carry);
+  if (g.gross.on || g.net.on) html += '<p class="note">Skins count the scores entered so far, so they can change until every group finishes.</p>';
+  if (!RES.rounds[0].hasPar) html += `<p class="err" style="margin-top:12px">Points can't be counted until the organizer enters the par for each hole.</p>`;
+  return `<section class="card full" id="lbcard"><div class="lbhead"><h2>Leaderboard</h2>${enter}</div>${tabs}
     ${html || '<p class="note">Scores are in. Turn on team or individual quota or skins in the event settings to see standings.</p>'}
-    <p class="note">+/− is points minus quota. During the round it counts quota only for the holes played (quota ÷ 18 per hole).</p></section>`;
+    <p class="note">+/− is points minus quota. During a round it counts quota only for the holes played (quota ÷ 18 per hole).</p></section>`;
+}
+
+// Who owes what: pots, payouts (as things stand) and each player's net.
+function moneyCard(ev, field, own) {
+  const m = moneyOf(ev), lines = Array.isArray(m.lines) ? m.lines : [];
+  if (!m.buyin && !m.grossBuyin && !m.netBuyin && !lines.length) return '';
+  const RES = resultsFor(ev, field), PAY = CF.payouts(setupOf(ev), field, RES), g = gamesOf(ev);
+  const nm = id => esc((field.find(p => p.id === id) || {}).name || '?');
+  const potName = { main: 'Main pot', gross: 'Gross skins pot', net: 'Net skins pot' };
+  const entrants = type => field.filter(p => CF.inSkins(setupOf(ev), p.id, type)).length;
+  const potRow = x => `<span class="ptchip">${potName[x.pot]} <strong>${usd(x.size)}</strong>${x.pot === 'main' ? ` · ${field.length} × ${usd(m.buyin || 0)}` : ` · ${entrants(x.pot)} × ${usd(x.pot === 'gross' ? m.grossBuyin : m.netBuyin)}`}</span>`;
+  const warn = PAY.potUse.filter(x => x.allocated > x.size + 0.005).map(x => `${potName[x.pot]}: ${usd(x.allocated)} is set to be paid out but only ${usd(x.size)} is in it.`)
+    .concat(PAY.potUse.filter(x => x.size && x.allocated < x.size - 0.005).map(x => `${potName[x.pot]}: ${usd(x.size - x.allocated)} isn't assigned to any payout.`));
+  const groups = PAY.groups.map(gr => `<div class="paygrp"><b>${esc(gr.label)}</b> <span class="note" style="margin:0">${usd(gr.total)}${gr.perSkin ? ` · ${usd(gr.perSkin)} a skin` : ''}</span>
+      ${gr.rows.length ? `<ul>${gr.rows.map(r => `<li>${r.place ? `<span class="pl">${r.place}</span>` : ''}${r.team ? `Team ${r.team} <span class="lbsub" style="display:inline">(${r.ids.map(nm).join(', ')})</span>` : nm(r.ids[0])}${r.what ? ` · ${r.what}` : ''}<b>${usd(r.amount)}</b></li>`).join('')}</ul>` : '<p class="note" style="margin:4px 0 0">Nobody yet.</p>'}</div>`).join('');
+  const people = field.filter(p => PAY.byPlayer[p.id]).map(p => ({ p, x: PAY.byPlayer[p.id] })).sort((a, b) => b.x.net - a.x.net || a.p.name.localeCompare(b.p.name));
+  return `<section class="card full"><h2>Money</h2>
+    <p class="note" style="margin:-6px 0 12px">The app keeps track of who owes what. Money changes hands outside the app.${anyScores(field) ? ' Payouts below are as things stand and change until scoring is done.' : ''}</p>
+    <div class="ptschips">${PAY.potUse.map(potRow).join('')}</div>
+    ${own && warn.length ? `<p class="err" style="margin-top:10px">${warn.map(esc).join(' ')}</p>` : ''}
+    ${groups ? `<div class="paygrid">${groups}</div>` : ''}
+    ${PAY.unclaimed > 0.005 && anyScores(field) ? `<p class="note">${usd(PAY.unclaimed)} not won yet.</p>` : ''}
+    <h3 class="lbh">Each player</h3><div class="lbwrap"><table class="lb lbm"><thead><tr><th>Player</th><th>Paid in</th><th>Won</th><th>Net</th></tr></thead><tbody>
+      ${people.map(({ p, x }) => `<tr><td><b>${esc(p.name)}</b>${g.gross.on || g.net.on ? `<span class="lbsub">${{ both: [g.gross.on && 'Gross skins', g.net.on && 'Net skins'].filter(Boolean).join(' + ') || 'No skins', gross: g.gross.on ? 'Gross skins' : 'No skins', net: g.net.on ? 'Net skins' : 'No skins', none: 'No skins' }[CF.skinsChoice(setupOf(ev), p.id)]}</span>` : ''}</td><td>${usd(x.paid)}</td><td>${usd(x.won)}</td><td class="df ${diffCls(x.net)}">${x.net > 0 ? '+' : x.net < 0 ? '−' : ''}${usd(Math.abs(x.net))}</td></tr>`).join('')}
+    </tbody></table></div></section>`;
+}
+
+// Organizer: who is in gross skins, net skins, both or neither.
+function skinsEntries(ev, field) {
+  const g = gamesOf(ev); if (!g.gross.on && !g.net.on) return '';
+  const setup = setupOf(ev);
+  const opts = [g.gross.on && g.net.on && ['both', 'Gross and net'], g.gross.on && ['gross', 'Gross only'], g.net.on && ['net', 'Net only'], ['none', 'Not in skins']].filter(Boolean);
+  const val = id => { const c = CF.skinsChoice(setup, id); return opts.some(o => o[0] === c) ? c : opts[0][0]; };
+  const count = type => field.filter(p => CF.inSkins(setup, p.id, type)).length;
+  return `<section class="card full"><h2>Skins entries</h2>
+    <p class="note" style="margin:-6px 0 12px">Everyone is in every skins game until you change it. ${g.gross.on ? `${count('gross')} in gross skins. ` : ''}${g.net.on ? `${count('net')} in net skins.` : ''}</p>
+    ${field.length ? `<div class="skgrid">${field.map(p => `<label class="skrow"><span>${esc(p.name)}</span><select data-skin="${esc(p.id)}" class="mv" style="width:auto">${opts.map(([k, n]) => `<option value="${k}"${val(p.id) === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div>` : '<p class="note">Nobody has signed up yet.</p>'}
+    <p class="err" id="skerr" role="alert"></p></section>`;
+}
+function bindCockfight(ev) {
+  document.querySelectorAll('[data-lbtab]').forEach(b => b.onclick = () => { lbTab = b.dataset.lbtab; const y = window.scrollY; renderEvent(); window.scrollTo(0, y); });
+  document.querySelectorAll('[data-skin]').forEach(sel => sel.onchange = () => {
+    const skinsIn = Object.assign({}, ev.scoring && ev.scoring.skinsIn, { [sel.dataset.skin]: sel.value });
+    store.patchEvent(ev.id, { scoring: Object.assign({}, ev.scoring, { skinsIn }) }).catch(() => { if ($('skerr')) $('skerr').textContent = 'Couldn’t save that. Check your connection and try again.'; });
+  });
 }
 
 // Scoring page state: which players, which hole, and hole-by-hole or full card.
-let sc = { id: null, group: '', hole: 1, mode: '', pick: [] };
+let sc = { id: null, group: '', hole: 1, round: 1, mode: '', pick: [] };
 const SG = 'cf.score.group';
 function scoreGroups(ev, field) {
   const st = savedTeams(ev), out = [];
@@ -752,16 +899,18 @@ function renderScore() {
 
   if (sc.id !== ev.id) {
     let saved = {}; try { saved = JSON.parse(localStorage.getItem(SG) || '{}')[ev.id] || {}; } catch (e) {}
-    sc = { id: ev.id, group: saved.group || '', hole: saved.hole || 1, mode: own ? 'card' : 'hole', pick: saved.pick || [] };
+    sc = { id: ev.id, group: saved.group || '', hole: saved.hole || 1, round: saved.round || 1, mode: own ? 'card' : 'hole', pick: saved.pick || [] };
   }
   const groups = scoreGroups(ev, field);
   if (!sc.group || (sc.group[0] === 't' && !groups.some(g => g.id === sc.group))) sc.group = own ? 'all' : groups.length ? groups[0].id : 'pick';
-  const remember = () => { try { const all = JSON.parse(localStorage.getItem(SG) || '{}'); all[ev.id] = { group: sc.group, hole: sc.hole, pick: sc.pick }; localStorage.setItem(SG, JSON.stringify(all)); } catch (e) {} };
+  const remember = () => { try { const all = JSON.parse(localStorage.getItem(SG) || '{}'); all[ev.id] = { group: sc.group, hole: sc.hole, round: sc.round, pick: sc.pick }; localStorage.setItem(SG, JSON.stringify(all)); } catch (e) {} };
   const grp = groups.find(g => g.id === sc.group);
   const ids = sc.group === 'all' ? field.map(p => p.id) : grp ? grp.ids : sc.pick.filter(id => field.some(p => p.id === id));
   const byId = Object.fromEntries(field.map(p => [p.id, p]));
   const ps = ids.map(id => byId[id]).filter(Boolean);
-  const S = standingsFor(ev, field), setup = setupOf(ev), par = setup.par, si = setup.si;
+  const R = roundsOf(ev); sc.round = Math.min(Math.max(1, sc.round || 1), R);
+  field.forEach(p => { p.strokes = p.cards[sc.round - 1]; });   // the card for the round being scored
+  const RES = resultsFor(ev, field), S = RES.rounds[sc.round - 1], setup = setupOf(ev), par = setup.par, si = setup.si;
   const mode = sc.mode;
 
   const picker = `<div class="tctl">
@@ -770,6 +919,7 @@ function renderScore() {
         <option value="pick"${sc.group === 'pick' ? ' selected' : ''}>Pick players…</option>
         <option value="all"${sc.group === 'all' ? ' selected' : ''}>Everyone (${field.length})</option>
       </select></div>
+      ${R > 1 ? `<div style="width:auto"><label for="sc-round">Round</label><select id="sc-round">${[...Array(R)].map((_, i) => `<option value="${i + 1}"${sc.round === i + 1 ? ' selected' : ''}>Round ${i + 1}</option>`).join('')}</select></div>` : ''}
       <div class="seg" role="group" aria-label="View"><button class="btn sm ${mode === 'hole' ? 'pri' : ''}" data-mode="hole" aria-pressed="${mode === 'hole'}">Hole by hole</button><button class="btn sm ${mode === 'card' ? 'pri' : ''}" data-mode="card" aria-pressed="${mode === 'card'}">Full card</button></div>
     </div>
     ${sc.group === 'pick' ? `<div class="pickgrid">${field.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => `<label class="tchk"><input type="checkbox" data-pick="${esc(p.id)}"${sc.pick.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>` : ''}
@@ -797,27 +947,30 @@ function renderScore() {
       <tr class="parrow"><th class="sticky">Par</th>${[...Array(18)].map((_, n) => `<td>${par[n] || ''}</td>`).join('')}<td></td><td></td><td></td></tr>`;
     body = `<div class="cardwrap"><table class="scard"><thead>${head}</thead><tbody>${ps.map(p => {
       const r = S.byId[p.id];
-      return `<tr><th class="sticky">${esc(p.name)}</th>${[...Array(18)].map((_, n) => { const v = p.strokes && p.strokes[n]; const res = v && par[n] ? CF.result(v, par[n]) : ''; return `<td class="${res}"><input type="number" min="1" max="20" inputmode="numeric" id="c-${esc(p.id)}-${n}" data-cell="${esc(p.id)}" data-h="${n + 1}" aria-label="${esc(p.name)}, hole ${n + 1}" value="${v || ''}"></td>`; }).join('')}
+      return `<tr><th class="sticky">${esc(p.name)}</th>${[...Array(18)].map((_, n) => { const v = p.strokes && p.strokes[n]; const res = v && par[n] ? CF.result(v, par[n]) : ''; return `<td class="${res}"><input type="number" min="1" max="20" inputmode="numeric" id="c-${esc(p.id)}-${n}" data-cell="${esc(p.id)}" data-h="${n + 1}" data-r="${sc.round}" data-orig="${v || ''}" aria-label="${esc(p.name)}, hole ${n + 1}" value="${v || ''}"></td>`; }).join('')}
         <td><b>${r.thru ? r.total : '–'}</b></td><td>${r.quota ?? '–'}</td><td class="df ${diffCls(r.diff)}">${r.thru ? fmtDiff(r.diff) : '–'}</td></tr>`;
     }).join('')}</tbody></table></div>
     <p class="note">Type a score and press Tab or Enter to save it. Clear a box to remove a score.</p>`;
   }
 
   // keep what someone is typing in the full card when fresh scores arrive
-  const a = document.activeElement, keep = a && a.dataset && a.dataset.cell ? { id: a.id, value: a.value } : null;
+  // Only for the same round: put the cursor back, and keep anything typed but not saved yet.
+  const a = document.activeElement, keep = a && a.dataset && a.dataset.cell && a.dataset.r === String(sc.round) ? { id: a.id, value: a.value, typed: a.value.trim() !== a.dataset.orig } : null;
   wrap(`<section class="card">${picker}${body}</section>`);
-  if (keep && $(keep.id)) { const el = $(keep.id); el.value = keep.value; el.focus(); }
+  if (keep && $(keep.id)) { const el = $(keep.id); if (keep.typed) el.value = keep.value; el.focus(); }
 
-  const save = async (pid, hole, v) => {
-    const p = byId[pid]; const card = (p.strokes || emptyCard()).slice(); card[hole - 1] = v;
-    const live = cur.players.find(x => x.id === pid); if (live) live.strokes = card;   // show it right away
-    try { await store.setScore(ev.id, pid, hole, v, card); }
+  const save = async (pid, hole, v, round = sc.round) => {
+    const p = cur.players.find(x => x.id === pid) || byId[pid];
+    const cards = p.cards.map(c => c.slice()); cards[round - 1][hole - 1] = v;
+    const live = cur.players.find(x => x.id === pid); if (live) live.cards = cards;   // show it right away
+    try { await store.setScore(ev.id, pid, round, hole, v, cards); }
     catch (e) {
       const m = e && e.code === 'not_allowed' ? 'Live scoring was turned off, so scores are locked. Ask the organizer.' : 'Couldn’t save that score. Check your connection and try again.';
       if ($('sc-err')) $('sc-err').textContent = m;
     }
   };
   $('sc-group').onchange = e => { sc.group = e.target.value; remember(); renderScore(); };
+  if ($('sc-round')) $('sc-round').onchange = e => { sc.round = +e.target.value; sc.hole = 1; remember(); renderScore(); };
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { sc.mode = b.dataset.mode; renderScore(); });
   document.querySelectorAll('[data-pick]').forEach(c => c.onchange = () => { sc.pick = [...document.querySelectorAll('[data-pick]:checked')].map(x => x.dataset.pick); remember(); renderScore(); });
   document.querySelectorAll('[data-hole]').forEach(b => b.onclick = () => { sc.hole = +b.dataset.hole; remember(); renderScore(); window.scrollTo(0, 0); });
@@ -828,16 +981,28 @@ function renderScore() {
     save(p.id, h, v); renderScore();
   });
   document.querySelectorAll('[data-clr]').forEach(b => b.onclick = () => { save(b.dataset.clr, sc.hole, null); renderScore(); });
-  // the change event fires while focus is leaving the box, so save and redraw just after it
-  document.querySelectorAll('[data-cell]').forEach(inp => inp.onchange = () => setTimeout(() => {
-    if (!inp.isConnected) return;
-    const raw = inp.value.trim(), v = raw === '' ? null : Math.round(Number(raw));
-    if (v != null && !(v >= 1 && v <= 20)) { $('sc-err').textContent = 'Scores must be between 1 and 20.'; inp.value = ''; return; }
-    $('sc-err').textContent = '';
-    const p = byId[inp.dataset.cell]; if ((p.strokes && p.strokes[inp.dataset.h - 1]) === v) return;
-    save(inp.dataset.cell, +inp.dataset.h, v);
-    renderScore();
-  }, 0));
+  // Read the score the moment it changes (the box may be redrawn before the save runs), then save and redraw just
+  // after the change event, which fires while focus is leaving the box.
+  // Saves on change, on leaving the box and on Enter: a box restored after a redraw doesn't report a change, and
+  // anything that already matches the saved score is skipped.
+  const commit = inp => {
+    const raw = inp.value.trim(), pid = inp.dataset.cell, hole = +inp.dataset.h, round = sc.round;
+    if (raw === inp.dataset.orig) return;   // this box wasn't changed (a box that was redrawn away can still report leaving)
+    inp.dataset.orig = raw;
+    setTimeout(() => {
+      const v = raw === '' ? null : Math.round(Number(raw));
+      if (v != null && !(v >= 1 && v <= 20)) { if ($('sc-err')) $('sc-err').textContent = 'Scores must be between 1 and 20.'; const el = $(`c-${pid}-${hole - 1}`); if (el) el.value = ''; return; }
+      if ($('sc-err')) $('sc-err').textContent = '';
+      const p = cur.players.find(x => x.id === pid); if (!p || (p.cards[round - 1][hole - 1] || null) === v) return;
+      save(pid, hole, v, round);   // the round the score was typed in, even if someone has switched rounds since
+      renderScore();
+    }, 0);
+  };
+  document.querySelectorAll('[data-cell]').forEach(inp => {
+    inp.onchange = () => commit(inp);
+    inp.onblur = () => commit(inp);
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); commit(inp); } };
+  });
 }
 const max0 = (ev, ps) => { const m = +ev.max || 0; return m ? ps.slice(0, m) : ps; };
 

@@ -94,7 +94,42 @@
     }
     return null;
   }
-  const DEFAULT_GAMES = { team: true, individual: true, skins: { on: false, net: false, carry: true } };
+  const MAX_ROUNDS = 4;
+  // Games in an event. Older events stored one "skins" setting with a net flag; that becomes gross or net skins.
+  function gamesNorm(g) {
+    g = g || {};
+    const out = { team: g.team !== false, individual: g.individual !== false, gross: { on: false, carry: true }, net: { on: false, carry: true } };
+    if (g.skins && !g.gross && !g.net && g.skins.on) out[g.skins.net ? 'net' : 'gross'] = { on: true, carry: g.skins.carry !== false };
+    for (const k of ['gross', 'net']) if (g[k]) out[k] = { on: !!g[k].on, carry: g[k].carry !== false };
+    return out;
+  }
+  const DEFAULT_GAMES = gamesNorm({});
+  // Which skins a player is in: 'both', 'gross', 'net' or 'none'. Players the organizer hasn't set are in every skins game.
+  const skinsChoice = (setup, id) => ((setup && setup.skinsIn) || {})[id] || 'both';
+  const inSkins = (setup, id, type) => { const c = skinsChoice(setup, id); return c === 'both' || c === type; };
+
+  // One skins game for one round: lowest score on a hole wins it outright, ties carry over if the organizer chose that.
+  function skinsGame(P, si, net, carry, eligible) {
+    const useNet = net && !holesProblem([], si) && si.length === HOLES;
+    const out = { holes: [], won: {}, carry: 0, net: !!net, ready: !net || useNet, total: 0 };
+    if (!out.ready) return out;
+    let c = 0;
+    for (let h = 0; h < HOLES; h++) {
+      const e = P.filter(p => eligible(p.id) && p.strokes[h]).map(p => ({ id: p.id, s: p.strokes[h] - (useNet ? strokesOn(p.ph, Number(si[h])) : 0) }));
+      if (!e.length) { out.holes.push({ hole: h + 1, winner: null, played: false }); continue; }
+      const low = Math.min(...e.map(x => x.s)), w = e.filter(x => x.s === low);
+      if (w.length === 1) {
+        const value = 1 + c; c = 0;
+        out.won[w[0].id] = (out.won[w[0].id] || 0) + value; out.total += value;
+        out.holes.push({ hole: h + 1, winner: w[0].id, score: low, value, played: true });
+      } else {
+        if (carry) c++;
+        out.holes.push({ hole: h + 1, winner: null, tied: w.map(x => x.id), score: low, played: true });
+      }
+    }
+    out.carry = c;
+    return out;
+  }
 
   // setup: { points, allowance, par: [18], si: [18], games }
   // players: [{ id, name, ch (course handicap or null), strokes: [18] }]
@@ -140,30 +175,102 @@
       team.sort((a, b) => (a.diff == null) - (b.diff == null) || (b.diff || 0) - (a.diff || 0) || a.n - b.n);
     }
 
-    // Skins: lowest score on a hole wins it outright. Net uses each player's playing handicap and the stroke indexes.
-    const sk = Object.assign({}, DEFAULT_GAMES.skins, setup && setup.games && setup.games.skins);
-    const useNet = sk.net && !holesProblem([], si) && si.length === HOLES;
-    const skins = { holes: [], won: {}, carry: 0 };
-    let carry = 0;
-    for (let h = 0; h < HOLES; h++) {
-      const e = P.filter(p => p.strokes[h]).map(p => ({ id: p.id, s: p.strokes[h] - (useNet ? strokesOn(p.ph, Number(si[h])) : 0) }));
-      if (!e.length) { skins.holes.push({ hole: h + 1, winner: null, played: false }); continue; }
-      const low = Math.min(...e.map(x => x.s)), w = e.filter(x => x.s === low);
-      if (w.length === 1) {
-        const value = 1 + carry; carry = 0;
-        skins.won[w[0].id] = (skins.won[w[0].id] || 0) + value;
-        skins.holes.push({ hole: h + 1, winner: w[0].id, score: low, value, played: true });
-      } else {
-        if (sk.carry) carry++;
-        skins.holes.push({ hole: h + 1, winner: null, tied: w.map(x => x.id), score: low, played: true });
-      }
-    }
-    skins.carry = carry; skins.net = useNet;
+    const G = gamesNorm(setup && setup.games);
+    const skins = {
+      gross: G.gross.on ? skinsGame(P, si, false, G.gross.carry, id => inSkins(setup, id, 'gross')) : null,
+      net: G.net.on ? skinsGame(P, si, true, G.net.carry, id => inSkins(setup, id, 'net')) : null
+    };
     return { players: P, byId, individual, team, skins, hasPar };
   }
 
-  const api = { RESULTS, DEFAULT_POINTS, DEFAULT_GAMES, QUOTA_BASE, HOLES, MIN, MAX, TEE_LIMITS, result, normalize, points, fmt, teeProblem, courseHandicap, quota,
-    playingHandicap, strokesOn, holesProblem, standings, round1 };
+  // ---- several rounds ----
+  // players: [{ id, name, ch, cards: [[18 holes] per round] }] (or strokes for a one-round event)
+  const cardsOf = p => (Array.isArray(p.cards) ? p.cards : [p.strokes || []]);
+  const roundsOf = setup => Math.max(1, Math.min(MAX_ROUNDS, Math.round(Number(setup && setup.rounds) || 1)));
+  function eventResults(setup, players, teams) {
+    const R = roundsOf(setup);
+    const rounds = [];
+    for (let r = 0; r < R; r++) rounds.push(standings(setup, players.map(p => ({ id: p.id, name: p.name, ch: p.ch, strokes: cardsOf(p)[r] || [] })), teams));
+    // Overall: add up each round's points, quota and +/- (rounds not started yet count nothing).
+    const individual = players.map(p => {
+      const rs = rounds.map(x => x.byId[p.id]), q = rs[0].quota, thru = rs.reduce((a, x) => a + x.thru, 0);
+      if (q == null || !thru) return null;
+      const played = rs.filter(x => x.thru).length;
+      return { id: p.id, name: p.name, quota: q * played, total: rs.reduce((a, x) => a + x.total, 0), thru, rounds: played, diff: round1(rs.reduce((a, x) => a + (x.thru ? x.diff : 0), 0)) };
+    }).filter(Boolean).sort((a, b) => b.diff - a.diff || b.thru - a.thru || a.name.localeCompare(b.name));
+    const team = rounds[0].team.map(t0 => {
+      const ts = rounds.map(x => x.team.find(t => t.n === t0.n)).filter(t => t && t.thru);
+      if (!ts.length || ts.some(t => t.diff == null)) return { n: t0.n, ids: t0.ids, count: t0.count, quota: null, total: null, diff: null, thru: 0 };
+      return { n: t0.n, ids: t0.ids, count: t0.count, quota: t0.quota == null ? null : t0.quota * ts.length, total: ts.reduce((a, t) => a + t.total, 0),
+        diff: round1(ts.reduce((a, t) => a + t.diff, 0)), thru: ts.reduce((a, t) => a + t.thru, 0), rounds: ts.length };
+    }).sort((a, b) => (a.diff == null) - (b.diff == null) || (b.diff || 0) - (a.diff || 0) || a.n - b.n);
+    return { R, rounds, overall: { individual, team } };
+  }
+
+  // ---- money ----
+  // money: { buyin, grossBuyin, netBuyin, lines: [{ game: 'team'|'individual'|'gross'|'net', scope: 'r1'..'r4'|'all', place, unit: '%'|'$', value }] }
+  // A percent is a share of that game's pot: everyone's buy-in for team and individual games; the skins buy-ins of the
+  // players in those skins for skins (or the main pot if there's no skins buy-in). Place lines pay by rank, and tied
+  // players or teams share the money for the places they cover. A team's winnings are split evenly among its players.
+  // Skins lines are split by skins won in that round (or in all rounds for "all").
+  const money2 = x => Math.round(x * 100 + (x >= 0 ? 1e-9 : -1e-9)) / 100;
+  const num = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
+  const GAME_NAMES = { team: 'Team', individual: 'Individual', gross: 'Gross skins', net: 'Net skins' };
+  function payouts(setup, players, results) {
+    const m = (setup && setup.money) || {}, G = gamesNorm(setup && setup.games);
+    const inG = id => G.gross.on && inSkins(setup, id, 'gross'), inN = id => G.net.on && inSkins(setup, id, 'net');
+    const buy = num(m.buyin), gb = num(m.grossBuyin), nb = num(m.netBuyin);
+    const pots = { main: money2(buy * players.length), gross: money2(gb * players.filter(p => inG(p.id)).length), net: money2(nb * players.filter(p => inN(p.id)).length) };
+    const potOf = game => (game === 'gross' ? (gb ? 'gross' : 'main') : game === 'net' ? (nb ? 'net' : 'main') : 'main');
+    const lines = (Array.isArray(m.lines) ? m.lines : []).filter(l => GAME_NAMES[l.game] && num(l.value))
+      .filter(l => l.scope === 'all' ? results.R > 1 : Number(String(l.scope).slice(1)) <= results.R);
+    const amountOf = l => money2(l.unit === '%' ? pots[potOf(l.game)] * num(l.value) / 100 : num(l.value));
+    const won = {}, add = (id, a) => { won[id] = money2((won[id] || 0) + a); };
+    const groups = [], allocated = { main: 0, gross: 0, net: 0 };
+    let unclaimed = 0;
+    const scopeName = sc => (sc === 'all' ? 'Overall' : 'Round ' + String(sc).slice(1));
+    const keys = [...new Set(lines.map(l => l.game + '|' + l.scope))];
+    for (const key of keys) {
+      const [game, scope] = key.split('|'), ls = lines.filter(l => l.game === game && l.scope === scope);
+      ls.forEach(l => { allocated[potOf(game)] = money2(allocated[potOf(game)] + amountOf(l)); });
+      const label = GAME_NAMES[game] + (results.R > 1 ? ' · ' + scopeName(scope) : '');
+      const rows = [];
+      if (game === 'gross' || game === 'net') {
+        const total = ls.reduce((a, l) => a + amountOf(l), 0);
+        const games = (scope === 'all' ? results.rounds : [results.rounds[Number(scope.slice(1)) - 1]]).map(r => r.skins[game]).filter(Boolean);
+        const count = {}; games.forEach(g => Object.entries(g.won).forEach(([id, n]) => { count[id] = (count[id] || 0) + n; }));
+        const skins = Object.values(count).reduce((a, n) => a + n, 0);
+        if (!skins) unclaimed = money2(unclaimed + total);
+        Object.entries(count).sort((a, b) => b[1] - a[1]).forEach(([id, n]) => { const a = money2(total * n / skins); add(id, a); rows.push({ ids: [id], what: n + ' skin' + (n === 1 ? '' : 's'), amount: a }); });
+        groups.push({ game, scope, label, total: money2(total), perSkin: skins ? money2(total / skins) : null, rows });
+        continue;
+      }
+      const byPlace = {}; ls.forEach(l => { const pl = Math.max(1, Math.round(Number(l.place) || 1)); byPlace[pl] = (byPlace[pl] || 0) + amountOf(l); });
+      const src = scope === 'all' ? results.overall : results.rounds[Number(scope.slice(1)) - 1];
+      const ranked = (game === 'team' ? src.team : src.individual).filter(x => x.thru && x.diff != null);
+      let i = 0;
+      while (i < ranked.length) {
+        let j = i; while (j < ranked.length && ranked[j].diff === ranked[i].diff) j++;
+        let pool = 0; for (let k = i; k < j; k++) pool += byPlace[k + 1] || 0;
+        if (pool) for (let k = i; k < j; k++) {
+          const share = money2(pool / (j - i)), ids = game === 'team' ? ranked[k].ids : [ranked[k].id];
+          ids.forEach(id => add(id, share / ids.length));
+          rows.push({ place: (j - i > 1 ? 'T' : '') + (i + 1), ids, team: game === 'team' ? ranked[k].n : null, diff: ranked[k].diff, amount: share });
+        }
+        i = j;
+      }
+      const paid = rows.reduce((a, r) => a + r.amount, 0), total = Object.values(byPlace).reduce((a, v) => a + v, 0);
+      if (total - paid > 0.005) unclaimed = money2(unclaimed + total - paid);
+      groups.push({ game, scope, label, total: money2(total), rows });
+    }
+    const byPlayer = {};
+    players.forEach(p => { const paidIn = money2(buy + (inG(p.id) ? gb : 0) + (inN(p.id) ? nb : 0)); byPlayer[p.id] = { paid: paidIn, won: won[p.id] || 0, net: money2((won[p.id] || 0) - paidIn) }; });
+    const potUse = Object.keys(pots).map(k => ({ pot: k, size: pots[k], allocated: allocated[k] })).filter(x => x.size || x.allocated);
+    return { pots, groups, byPlayer, unclaimed, potUse };
+  }
+
+  const api = { RESULTS, DEFAULT_POINTS, DEFAULT_GAMES, QUOTA_BASE, HOLES, MIN, MAX, MAX_ROUNDS, TEE_LIMITS, GAME_NAMES, result, normalize, points, fmt, teeProblem, courseHandicap, quota,
+    playingHandicap, strokesOn, holesProblem, standings, round1, gamesNorm, skinsChoice, inSkins, cardsOf, roundsOf, eventResults, payouts, money2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Cockfight = api;
 })(typeof window !== 'undefined' ? window : this);
