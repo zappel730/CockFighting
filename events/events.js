@@ -17,6 +17,7 @@ const parseDay = s => { const [y, m, d] = String(s || '').split('-').map(Number)
 const fmtDay = (s, o = { weekday: 'short', month: 'short', day: 'numeric' }) => { const d = parseDay(s); return d ? d.toLocaleDateString(undefined, o) : ''; };
 const fmtTime = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + pad2(m) + (h < 12 ? ' am' : ' pm'); };
 const shareUrl = id => SHARE_BASE + '#e-' + id;
+const groupUrl = id => SHARE_BASE + '#g-' + id;
 const scoreUrl = (id, key) => SHARE_BASE + '#score-' + id + (key ? '.' + key : '');
 // Scoring keys from scoring links, remembered on this device so a group can keep entering scores.
 const SK = 'cf.score.keys';
@@ -59,6 +60,7 @@ function localStore() {
   const K = 'cf.events.local';
   let data = { events: {}, players: {} };
   try { data = JSON.parse(localStorage.getItem(K)) || data; } catch (e) {}
+  data.groups = data.groups || {}; data.members = data.members || {};
   const subs = new Set();
   const emit = () => { try { localStorage.setItem(K, JSON.stringify(data)); } catch (e) {} subs.forEach(f => f()); };
   const sub = f => { subs.add(f); f(); return () => subs.delete(f); };
@@ -66,7 +68,37 @@ function localStore() {
   return {
     shared: false,
     events: cb => sub(() => cb(list(data.events), false)),
-    event: (id, cb) => sub(() => cb(data.events[id] ? Object.assign({ id }, data.events[id]) : null, false)),
+    event: (id, cb) => sub(() => { const e = data.events[id]; cb(e ? Object.assign({ id }, e, { groupName: e.groupId && data.groups[e.groupId] ? data.groups[e.groupId].name : '' }) : null, false); }),
+    groups: cb => sub(() => cb(list(data.groups).map(g => Object.assign(g, { isOwner: true, count: Object.keys(data.members[g.id] || {}).length })))),
+    mine: cb => sub(() => cb({ groups: [], events: [] })),
+    group: (id, cb) => sub(() => {
+      const g = data.groups[id];
+      if (!g) return cb(null);
+      cb(Object.assign({ id }, g, { isOwner: true, members: list(data.members[id]).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
+        events: list(data.events).filter(e => e.groupId === id).map(e => Object.assign(e, { count: Object.keys(data.players[e.id] || {}).length })) }));
+    }),
+    async saveGroup(id, g) { id = id || newId(); data.groups[id] = Object.assign({ status: 'open' }, data.groups[id], g); emit(); return id; },
+    async patchGroup(id, p) { Object.assign(data.groups[id], p); emit(); },
+    async deleteGroup(id) { delete data.groups[id]; delete data.members[id]; Object.values(data.events).forEach(e => { if (e.groupId === id) e.groupId = ''; }); emit(); },
+    async joinGroup(gid, p) {
+      const ms = data.members[gid] = data.members[gid] || {};
+      if (Object.values(ms).some(m => m.name.toLowerCase() === p.name.toLowerCase())) { const e = new Error('name_taken'); e.code = 'name_taken'; throw e; }
+      ms[newId()] = p; emit();
+    },
+    async removeMember(gid, mid) { if (data.members[gid]) delete data.members[gid][mid]; emit(); },
+    async addGroupToEvent(eid) {
+      const e = data.events[eid]; if (!e || !e.groupId) return 0;
+      const ps = data.players[eid] = data.players[eid] || {}, have = new Set(Object.values(ps).map(p => p.name.toLowerCase()));
+      const tees = e.scoring && Array.isArray(e.scoring.tees) ? e.scoring.tees : [];
+      let n = 0;
+      list(data.members[e.groupId]).sort((a, b) => (a.at || '').localeCompare(b.at || '')).forEach(m => {
+        if (have.has(m.name.toLowerCase())) return;
+        ps[newId()] = { name: m.name, hcp: m.hcp, note: '', tee: tees.length === 1 ? tees[0].id : '', at: new Date(Date.now() + n).toISOString() }; n++;
+      });
+      emit(); return n;
+    },
+    profile: async () => null,
+    saveProfile: async () => {},
     players: (id, cb) => sub(() => cb(list(data.players[id]), false)),
     async saveEvent(id, e) { id = id || newId(); data.events[id] = e; emit(); return id; },
     async patchEvent(id, p) { Object.assign(data.events[id], p); emit(); },
@@ -87,11 +119,22 @@ function sbStore(sb, me, signedIn) {
     id: r.id, name: r.name, date: r.event_date, time: r.tee_time ? String(r.tee_time).slice(0, 5) : '', course: r.course || '',
     max: r.max_players || 0, deadline: r.signup_deadline || '', games: r.games || [], fee: r.fee || '', notes: r.notes || '',
     status: r.status, teams: r.teams || null, scoring: r.scoring || null, live: !!r.live_scoring, canScore: !!r.can_score, scoreKey: r.score_key || '', isOwner: r.is_owner != null ? !!r.is_owner : r.owner_id === me,
-    count: Array.isArray(r.signups) && r.signups[0] && r.signups[0].count != null ? r.signups[0].count : undefined
+    groupId: r.group_id || (r.group && r.group.id) || '', groupName: (r.group && r.group.name) || '',
+    count: r.count != null ? Number(r.count) : Array.isArray(r.signups) && r.signups[0] && r.signups[0].count != null ? r.signups[0].count : undefined
+  });
+  const GK = 'cf.group.tokens';
+  const gtokens = () => { try { return JSON.parse(localStorage.getItem(GK)) || {}; } catch (e) { return {}; } };
+  const setGToken = (id, t) => { const all = gtokens(); if (t) all[id] = t; else delete all[id]; try { localStorage.setItem(GK, JSON.stringify(all)); } catch (e) {} };
+  const groupFromRow = r => ({
+    id: r.id, name: r.name, notes: r.notes || '', status: r.status || 'open', isOwner: !!r.is_owner,
+    members: (r.members || []).map(m => ({ id: m.id, name: m.name, hcp: m.handicap == null ? '' : +m.handicap, at: m.created_at, by: m.mine || gtokens()[m.id] ? me : null })),
+    events: (r.events || []).map(fromRow)
   });
   const toRow = e => ({
     name: e.name, event_date: e.date, tee_time: e.time || null, course: e.course || null, max_players: e.max || null,
-    signup_deadline: e.deadline || null, games: e.games || [], fee: e.fee || null, notes: e.notes || null, status: e.status || 'open', scoring: e.scoring || null
+    signup_deadline: e.deadline || null, games: e.games || [], fee: e.fee || null, notes: e.notes || null, status: e.status || 'open', scoring: e.scoring || null,
+    // only send the group when there is one (or was one), so databases from before groups still save events
+    ...(e.groupId ? { group_id: e.groupId } : e.groupWas ? { group_id: null } : {})
   });
   const fail = error => { const msg = (error && error.message) || ''; const e = new Error(msg); e.code = /^[a-z_]+$/.test(msg) ? msg : (error && error.code) || 'unknown'; return e; };
   const kicks = new Set();
@@ -115,7 +158,7 @@ function sbStore(sb, me, signedIn) {
       w.last = key;
       const mine = tokens();
       const ev = !error && data ? fromRow(data) : null;
-      const ps = ((!error && data && data.signups) || []).map(s => ({ id: s.id, name: s.name, hcp: s.handicap == null ? '' : +s.handicap, note: s.note || '', tee: s.tee || '', cards: normCards(data.scores && data.scores[s.id]), at: s.created_at, by: mine[s.id] ? me : null }));
+      const ps = ((!error && data && data.signups) || []).map(s => ({ id: s.id, name: s.name, hcp: s.handicap == null ? '' : +s.handicap, note: s.note || '', tee: s.tee || '', cards: normCards(data.scores && data.scores[s.id]), at: s.created_at, by: mine[s.id] || s.mine ? me : null }));
       w.ev.forEach(f => f(ev, false)); w.pl.forEach(f => f(ps, false));
     }, 15000);
     return w;
@@ -130,6 +173,59 @@ function sbStore(sb, me, signedIn) {
         if (error) { if (err) err(error); return; }
         cb(data.map(fromRow), false);
       }, 30000);
+    },
+    groups(cb) {
+      if (!signedIn) { cb([]); return () => {}; }
+      return poll(async () => {
+        const { data, error } = await sb.from('groups').select('id, name, notes, status, group_members(count)').order('name');
+        cb(error ? [] : data.map(g => ({ id: g.id, name: g.name, notes: g.notes || '', status: g.status, isOwner: true, count: g.group_members && g.group_members[0] ? g.group_members[0].count : 0 })));
+      }, 30000);
+    },
+    mine(cb) {
+      if (!signedIn) { cb({ groups: [], events: [] }); return () => {}; }
+      return poll(async () => {
+        const { data, error } = await sb.rpc('my_stuff');
+        cb(error || !data ? { groups: [], events: [] } : { groups: data.groups || [], events: (data.events || []).map(fromRow) });
+      }, 30000);
+    },
+    group(id, cb, err) {
+      let last = null;
+      return poll(async () => {
+        const { data, error } = await sb.rpc('get_group', { p_group: id });
+        if (error && !['22P02', 'PGRST202'].includes(error.code)) { if (err) err(error); return; }
+        const k = JSON.stringify([error ? null : data, gtokens()]);
+        if (k === last) return;
+        last = k; cb(!error && data ? groupFromRow(data) : null);
+      }, 15000);
+    },
+    async saveGroup(id, g) {
+      const row = { name: g.name, notes: g.notes || null };
+      const q = id ? sb.from('groups').update(row).eq('id', id) : sb.from('groups').insert(row);
+      const { data, error } = await q.select('id').single();
+      if (error) throw fail(error);
+      refresh(); return data.id;
+    },
+    async patchGroup(id, p) { const { error } = await sb.from('groups').update({ status: p.status }).eq('id', id); if (error) throw fail(error); refresh(); },
+    async deleteGroup(id) { const { error } = await sb.from('groups').delete().eq('id', id); if (error) throw fail(error); refresh(); },
+    async joinGroup(gid, p) {
+      const { data, error } = await sb.rpc('join_group', { p_group: gid, p_name: p.name, p_handicap: p.hcp === '' ? null : p.hcp });
+      if (error) throw fail(error);
+      setGToken(data.id, data.cancel_token); refresh();
+    },
+    async removeMember(gid, mid) {
+      const { data } = await sb.rpc('leave_group', { p_member: mid, p_token: gtokens()[mid] || null });
+      if (!data && signedIn) { const { error } = await sb.from('group_members').delete().eq('id', mid); if (error) throw fail(error); }
+      setGToken(mid); refresh();
+    },
+    async addGroupToEvent(eid) { const { data, error } = await sb.rpc('add_group_to_event', { p_event: eid }); if (error) throw fail(error); refresh(); return data || 0; },
+    async profile() {
+      if (!signedIn) return null;
+      const { data } = await sb.from('profiles').select('name, handicap').eq('user_id', me).maybeSingle();
+      return data ? { name: data.name || '', hcp: data.handicap == null ? '' : +data.handicap } : null;
+    },
+    async saveProfile(p) {
+      const { error } = await sb.from('profiles').upsert({ user_id: me, name: p.name || null, handicap: p.hcp === '' || p.hcp == null ? null : p.hcp, updated_at: new Date().toISOString() });
+      if (error) throw fail(error);
     },
     event(id, cb, err) { const w = watch(id); w.last = null; w.ev.add(cb); if (err) w.errs.add(err); return () => { w.ev.delete(cb); w.errs.delete(err); unwatch(id); }; },
     players(id, cb) { const w = watch(id); w.pl.add(cb); return () => { w.pl.delete(cb); unwatch(id); }; },
@@ -164,7 +260,7 @@ function sbStore(sb, me, signedIn) {
     },
     async removePlayer(eventId, pid) {
       const t = tokens()[pid];
-      if (t) { const { data } = await sb.rpc('leave_event', { p_signup: pid, p_token: t }); if (data) { setToken(pid); refresh(); return; } }
+      if (t || signedIn) { const { data } = await sb.rpc('leave_event', { p_signup: pid, p_token: t || null }); if (data) { setToken(pid); refresh(); return; } }
       if (signedIn) { const { error } = await sb.from('signups').delete().eq('id', pid); if (error) throw fail(error); }
       setToken(pid); refresh();
     }
@@ -172,6 +268,8 @@ function sbStore(sb, me, signedIn) {
 }
 
 let store = null, me = null, canWrite = true, organizer = false, sbClient = null, authEmail = '';
+// signedIn: has an account session (Supabase). Organizing needs one; players can sign in or play as guests.
+let signedIn = false, profile = null, groupsList = [], groupsLoaded = false, myStuff = { groups: [], events: [] };
 let events = [], eventsLoaded = false;
 const counts = {}, countSubs = {};
 let cur = { id: null, ev: undefined, players: [], unsubs: [], loaded: false };
@@ -217,15 +315,30 @@ function evCard(e) {
     <div class="acts"><a class="btn sm pri" href="#e-${esc(e.id)}">Open sign-up page</a><button class="btn sm" data-copy="${esc(e.id)}" data-label="Copy link">Copy link</button></div>
   </div></article>`;
 }
+function groupCard(g, mineOnly) {
+  return `<article class="ev grp"><div class="gicon" aria-hidden="true">${esc((g.name || '?').trim().slice(0, 1).toUpperCase())}</div><div>
+    <h3><a href="#g-${esc(g.id)}">${esc(g.name)}</a></h3>
+    <p class="meta">${mineOnly ? 'You’re a member' : `You organize this group${g.count != null ? ` · ${g.count} member${g.count === 1 ? '' : 's'}` : ''}`}${g.status === 'closed' ? ' · Not taking new members' : ''}</p>
+    <div class="acts"><a class="btn sm pri" href="#g-${esc(g.id)}">Open group</a>${mineOnly ? '' : `<button class="btn sm" data-gcopy="${esc(g.id)}" data-label="Copy group link">Copy group link</button>`}</div>
+  </div></article>`;
+}
 function renderList() {
-  setHero(`<div class="txt"><h1>Events</h1><p>Create an event, share the link, and let your group sign themselves up.</p></div>`);
-  if (store.supa && !organizer) { $('view').innerHTML = `<div class="wrap">${signInCard()}</div>`; bindAuth(); return; }
+  setHero(`<div class="txt"><h1>${store.supa && signedIn ? 'Your golf' : 'Events'}</h1><p>Make a group for the people you play with, set up its events, and share the links. Players sign themselves up, with an account or as guests.</p></div>`);
+  if (store.supa && !signedIn) { $('view').innerHTML = `<div class="wrap">${signInCard()}</div>`; bindAuth(); return; }
   if (!eventsLoaded) { $('view').innerHTML = '<div class="wrap"><section class="card"><p class="note" id="loadnote">Loading events…</p></section></div>'; return; }
   const t = today();
   const up = events.filter(e => !e.date || e.date >= t).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.time || '').localeCompare(b.time || ''));
   const past = events.filter(e => e.date && e.date < t).sort((a, b) => b.date.localeCompare(a.date));
-  const who = store.supa ? `<p class="note" style="margin:-4px 0 14px">Signed in as ${esc(authEmail)} · <button class="linkbtn" id="signout">Sign out</button></p>` : '';
-  $('view').innerHTML = `<div class="wrap"><section class="card"><h2>${store.supa ? 'Your upcoming events' : 'Upcoming'}</h2>${who}
+  const who = store.supa ? `<p class="note" style="margin:-4px 0 14px">Signed in as ${esc(authEmail)} · <a href="#account">Account</a> · <button class="linkbtn" id="signout">Sign out</button></p>` : '';
+  const owned = new Set(groupsList.map(g => g.id)), memberOf = myStuff.groups.filter(g => !owned.has(g.id));
+  const groupsHtml = store.groups ? `<section class="card"><div class="lbhead"><h2>Your groups</h2>${organizer ? '<a class="btn sm" href="#newgroup">Create a group</a>' : ''}</div>
+    <p class="note" style="margin:-6px 0 14px">A group is the people you play with regularly. It keeps one roster and one link for a whole series of events.</p>
+    ${groupsList.length || memberOf.length ? `<div class="elist">${groupsList.map(g => groupCard(g)).join('')}${memberOf.map(g => groupCard(g, true)).join('')}</div>`
+      : `<div class="empty">No groups yet.${organizer ? '<br><br><a class="btn" href="#newgroup">Create a group</a>' : ''}</div>`}</section>` : '';
+  myStuff.events.forEach(e => { counts[e.id] = e.count || 0; });
+  const playing = myStuff.events.filter(e => !e.date || e.date >= t);
+  const playingHtml = store.supa && playing.length ? `<section class="card"><h2>Events you’re playing in</h2><div class="elist">${playing.map(evCard).join('')}</div></section>` : '';
+  $('view').innerHTML = `<div class="wrap">${playingHtml}${groupsHtml}<section class="card"><h2>${store.supa ? 'Events you organize' : 'Upcoming'}</h2>${who}
     ${up.length ? `<div class="elist">${up.map(evCard).join('')}</div>` : `<div class="empty">No upcoming events yet.${organizer ? '<br><br><a class="btn gold" href="#new">Create your first event</a>' : ''}</div>`}
     ${past.length ? `<details class="past"><summary>Past events (${past.length})</summary><div class="elist">${past.map(evCard).join('')}</div></details>` : ''}
   </section></div>`;
@@ -234,14 +347,16 @@ function renderList() {
 
 /* ---------- organizer sign-in (Supabase) ---------- */
 function signInCard() {
-  return `<section class="card"><h2>Organize an event</h2>
-    <p style="margin-top:0">Sign in with your email to create events and manage sign-ups. We'll email you a sign-in link, so there's no password to remember.</p>
+  return `<section class="card"><h2>Sign in or create an account</h2>
+    <p style="margin-top:0">Enter your email and we'll send you a sign-in link. There's no password to remember, and the first link creates your account.</p>
+    <ul class="ticks"><li><b>Organizers</b> need an account to create groups and events and to run scoring.</li>
+      <li><b>Players</b> can sign in to keep their groups and events in one place and to manage their sign-ups from any device, or skip it and play as a guest.</li></ul>
     <form id="authf" novalidate>
       <div><label for="a-email">Email</label><input type="email" id="a-email" autocomplete="email" inputmode="email" placeholder="you@example.com" style="font:500 16px Urbanist,sans-serif;width:100%;min-height:46px;padding:9px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)"></div>
       <p class="err" id="aerr" role="alert"></p>
       <div><button class="btn gold" type="submit" id="asend">Email me a sign-in link</button></div>
     </form>
-    <p class="note">Playing in an event? Open the link your organizer sent you. No account needed.</p></section>`;
+    <p class="note">Playing as a guest? Just open the link your organizer sent you. No account needed.</p></section>`;
 }
 function bindAuth() {
   const f = $('authf');
@@ -251,6 +366,7 @@ function bindAuth() {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { $('aerr').textContent = 'Enter a valid email address.'; $('a-email').focus(); return; }
     $('asend').disabled = true;
     const { error } = await sbClient.auth.signInWithOtp({ email: em, options: { emailRedirectTo: location.origin + location.pathname } });
+    try { const back = sessionStorage.getItem('cf.after.pending'); if (back) localStorage.setItem('cf.after', back); } catch (e) {}
     if (error) {
       $('asend').disabled = false;
       $('aerr').textContent = /rate|seconds|too many/i.test(error.message || '') ? 'Too many sign-in emails were sent. Wait a few minutes and try again.' : 'Couldn’t send the email. Check the address and try again.';
@@ -443,9 +559,19 @@ const pointsView = ev => `<div class="ptsview"><b>Cock Fight quota</b><p style="
   <b>Points per hole</b><div class="ptschips">${CF.RESULTS.map(([k, n]) => { const v = pointsOf(ev)[k]; return `<span class="ptchip ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${esc(n)} <strong>${esc(CF.fmt(v))}</strong></span>`; }).join('')}</div></div>`;
 
 /* ---------- create / edit ---------- */
+// A new event in a group starts from the group's latest event: same games, scoring, payouts, course and stakes.
+function templateFor(gid) {
+  const prev = events.filter(x => x.groupId === gid).sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0];
+  if (!prev) return null;
+  const scoring = prev.scoring ? Object.assign({}, prev.scoring) : null;
+  if (scoring) { delete scoring.tieOrder; delete scoring.skinsIn; }
+  return { max: prev.max || '', games: prev.games || [], scoring, fee: prev.fee, notes: prev.notes, course: prev.course, time: prev.time, fromName: prev.name };
+}
 function renderForm(editId) {
-  const e = editId ? events.find(x => x.id === editId) || {} : { max: '', games: ['cockfight'] };
-  setHero(`<div class="txt"><h1>${editId ? 'Edit event' : 'Create an event'}</h1><p>You'll get a link to share as soon as you save.</p></div>`);
+  const gid0 = editId ? ((events.find(x => x.id === editId) || {}).groupId || '') : route().group || '';
+  const e = editId ? events.find(x => x.id === editId) || {} : templateFor(gid0) || { max: '', games: ['cockfight'] };
+  const gname = (groupsList.find(g => g.id === gid0) || {}).name;
+  setHero(`<div class="txt"><h1>${editId ? 'Edit event' : 'Create an event'}</h1><p>${!editId && e.fromName ? `Settings are copied from ${esc(e.fromName)}. Change anything you like. ` : ''}You'll get a link to share as soon as you save.</p></div>`);
   if (!organizer) {
     $('view').innerHTML = store.supa ? `<div class="wrap">${signInCard()}</div>` : '<div class="wrap"><section class="card"><p>Only the organizer can create events.</p></section></div>';
     bindAuth(); return;
@@ -459,6 +585,8 @@ function renderForm(editId) {
       <div><label for="f-deadline">Sign-ups close</label><input type="date" id="f-deadline" value="${esc(e.deadline)}"></div>
     </div>
     <div><label for="f-course">Course</label><input type="text" id="f-course" maxlength="60" placeholder="Course or club name" value="${esc(e.course)}"></div>
+    ${store.groups && (groupsList.length || gid0) ? `<div><label for="f-group">Group</label><select id="f-group"><option value="">Not part of a group</option>${groupsList.map(g => `<option value="${esc(g.id)}"${g.id === gid0 ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}${gid0 && !groupsList.some(g => g.id === gid0) ? `<option value="${esc(gid0)}" selected>${esc(gname || 'This group')}</option>` : ''}</select>
+      <p class="note" style="margin:6px 0 0">Events in a group show on the group's page, and you can add every member with one click.</p></div>` : ''}
     <div><span id="glab" style="display:block;font-size:14px;color:var(--mute);font-weight:600;margin-bottom:6px">Games</span><div class="gpick" role="group" aria-labelledby="glab">${GAMES.map(([id, n]) => `<label><input type="checkbox" name="g" value="${id}"${(e.games || []).includes(id) ? ' checked' : ''}>${n}</label>`).join('')}</div></div>
     ${pointsForm(e)}
     <div><label for="f-fee">Entry and stakes</label><input type="text" id="f-fee" maxlength="80" placeholder="$20 skins buy-in, $5 Nassau" value="${esc(e.fee)}"></div>
@@ -515,10 +643,12 @@ function renderForm(editId) {
       max: Math.min(1000, Math.max(0, parseInt(v('f-max'), 10) || 0)), games: [...document.querySelectorAll('input[name=g]:checked')].map(x => x.value)
     });
     if (data.games.includes('cockfight')) data.scoring = Object.assign({}, data.scoring, { points: pr.points, tees: tr.tees }, readSetup().setup);
-    delete data.id;
+    if ($('f-group')) { data.groupWas = data.groupId || ''; data.groupId = $('f-group').value; }
+    delete data.id; delete data.groupName; delete data.fromName; delete data.count;
     if (!editId) Object.assign(data, { status: 'open', createdBy: me, createdAt: new Date().toISOString() });
     $('fsave').disabled = true;
-    try { const id = await store.saveEvent(editId || null, data); location.hash = 'e-' + id; }
+    const groupWas = data.groupWas; delete data.groupWas;
+    try { const id = await store.saveEvent(editId || null, store.supa ? Object.assign({}, data, { groupWas }) : data); location.hash = 'e-' + id; }
     catch (e) { $('fsave').disabled = false; fail(e && e.code === 'quota_exceeded' ? 'Storage is full. Delete some old events and try again.' : 'Couldn’t save the event. Check your connection and try again.'); }
   });
 }
@@ -677,7 +807,7 @@ function renderEvent() {
   const inList = max ? ps.slice(0, max) : ps, wait = max ? ps.slice(max) : [];
   const st = state(ev, ps.length);
   const own = store.supa ? !!ev.isOwner : organizer;
-  setHero(`${calBlock(ev.date)}<div class="txt"><h1>${esc(ev.name)}</h1><p>${esc([fmtDay(ev.date, { weekday: 'long', month: 'long', day: 'numeric' }), fmtTime(ev.time) && 'first tee ' + fmtTime(ev.time), ev.course].filter(Boolean).join(' · '))}</p><div class="chips">${chips(ev.games)}</div></div>`);
+  setHero(`${calBlock(ev.date)}<div class="txt">${ev.groupId && store.groups ? `<a class="grouplink" href="#g-${esc(ev.groupId)}">${esc(ev.groupName || 'Group')}</a>` : ''}<h1>${esc(ev.name)}</h1><p>${esc([fmtDay(ev.date, { weekday: 'long', month: 'long', day: 'numeric' }), fmtTime(ev.time) && 'first tee ' + fmtTime(ev.time), ev.course].filter(Boolean).join(' · '))}</p><div class="chips">${chips(ev.games)}</div></div>`);
 
   const mine = own ? [] : ps.filter(p => p.by && p.by === me);
   let formHtml;
@@ -694,9 +824,10 @@ function renderEvent() {
     </form>`;
   else formHtml = `<h2>${mine.length ? 'Add another player' : st === 'full' ? 'Join the waitlist' : 'Sign up'}</h2>
     ${mine.length ? `<p class="ok">You're in as ${mine.map(p => esc(p.name)).join(', ')}.</p>` : ''}
+    ${guestNote()}
     <form id="suf" novalidate>
-      <div><label for="s-name">Name <span class="req">*</span></label><input type="text" id="s-name" maxlength="40" autocomplete="name"></div>
-      <div class="cols"><div><label for="s-hcp">${isCF(ev) ? 'Handicap index' : 'Handicap'}</label><input type="number" id="s-hcp" step="0.1" min="-10" max="54" inputmode="decimal"></div>${tees.length > 1 ? `<div><label for="s-tee">Tees <span class="req">*</span></label>${teeSelect('s-tee', '')}</div>` : ''}</div>
+      <div><label for="s-name">Name <span class="req">*</span></label><input type="text" id="s-name" maxlength="40" autocomplete="name" value="${!mine.length && profile ? esc(profile.name) : ''}"></div>
+      <div class="cols"><div><label for="s-hcp">${isCF(ev) ? 'Handicap index' : 'Handicap'}</label><input type="number" id="s-hcp" step="0.1" min="-10" max="54" inputmode="decimal" value="${!mine.length && profile ? esc(profile.hcp) : ''}"></div>${tees.length > 1 ? `<div><label for="s-tee">Tees <span class="req">*</span></label>${teeSelect('s-tee', '')}</div>` : ''}</div>
       ${isCF(ev) ? '<p class="note" style="margin:-4px 0 0">For a plus handicap, put a minus sign: +2.0 is -2.</p>' : ''}
       <div><label for="s-note">Note for the organizer</label><input type="text" id="s-note" maxlength="100" placeholder="Pair me with Raj, need a cart…"></div>
       <p class="err" id="serr" role="alert"></p>
@@ -723,8 +854,10 @@ function renderEvent() {
         <button class="btn" id="toggle">${ev.status === 'closed' ? 'Reopen sign-ups' : 'Close sign-ups'}</button>
         <a class="btn" href="#edit-${esc(ev.id)}">Edit details</a>
         <button class="btn" id="copylist" data-label="Copy player list">Copy player list</button>
+        ${ev.groupId && store.addGroupToEvent ? `<button class="btn" id="addgroup">Add everyone from ${esc(ev.groupName || 'the group')}</button>` : ''}
         <button class="btn" id="delev">Delete event</button><span id="confirm"></span>
       </div>
+      <p class="note" id="addgroupmsg" role="status" style="margin:8px 0 0"></p>
     </section>` : '';
 
   $('view').innerHTML = `<div class="wrap two">
@@ -760,7 +893,10 @@ function bindEvent(ev) {
     if (teeSel && !teeSel.value) { $('serr').textContent = 'Pick your tees.'; teeSel.focus(); return; }
     const tee = teeSel ? teeSel.value : tees.length === 1 ? tees[0].id : '';
     $('ssave').disabled = true;
-    try { await store.addPlayer(ev.id, { name, hcp: hv === '' ? '' : +hv, note: $('s-note').value.trim(), tee, by: me, at: new Date().toISOString() }); if (own && $('s-name')) { $('s-name').value = ''; $('s-hcp').value = ''; $('s-note').value = ''; if ($('s-tee')) $('s-tee').value = ''; $('ssave').disabled = false; $('s-name').focus(); } }
+    try {
+      await store.addPlayer(ev.id, { name, hcp: hv === '' ? '' : +hv, note: $('s-note').value.trim(), tee, by: me, at: new Date().toISOString() });
+      rememberMe(own, name, hv);
+      if (own && $('s-name')) { $('s-name').value = ''; $('s-hcp').value = ''; $('s-note').value = ''; if ($('s-tee')) $('s-tee').value = ''; $('ssave').disabled = false; $('s-name').focus(); } }
     catch (err) {
       $('ssave').disabled = false;
       const c = err && err.code;
@@ -773,6 +909,12 @@ function bindEvent(ev) {
     }
   });
   document.querySelectorAll('[data-tee]').forEach(sel => sel.onchange = () => { if (sel.value) store.updatePlayer(ev.id, sel.dataset.tee, { tee: sel.value }).catch(() => { sel.value = ''; }); });
+  const ag = $('addgroup'); if (ag) ag.onclick = async () => {
+    ag.disabled = true;
+    try { const n = await store.addGroupToEvent(ev.id); $('addgroupmsg').textContent = n ? `Added ${n} player${n === 1 ? '' : 's'} from the group.` : 'Everyone in the group is already on the list.'; }
+    catch (e) { $('addgroupmsg').textContent = 'Couldn’t add the group. Check your connection and try again.'; }
+    ag.disabled = false;
+  };
   const lt = $('livetog'); if (lt) lt.onclick = () => { lt.disabled = true; store.patchEvent(ev.id, { live: !ev.live }).catch(() => { lt.disabled = false; }); };
   const cs = $('copyscore'); if (cs) cs.onclick = () => copy(scoreUrl(ev.id, ev.scoreKey), cs);
   const t = $('toggle'); if (t) t.onclick = () => store.patchEvent(ev.id, { status: ev.status === 'closed' ? 'open' : 'closed' }).catch(() => {});
@@ -1055,6 +1197,158 @@ function renderScore() {
 }
 const max0 = (ev, ps) => { const m = +ev.max || 0; return m ? ps.slice(0, m) : ps; };
 
+/* ---------- accounts ---------- */
+// Shown above the sign-up form to players: sign in, or carry on as a guest.
+function guestNote() {
+  if (!store.supa) return '';
+  if (signedIn) return `<p class="note" style="margin:-6px 0 12px">Signed in as ${esc(authEmail)}. Your sign-up is saved to your account.</p>`;
+  return `<p class="note" style="margin:-6px 0 12px">Signing up as a guest. Have an account? <a href="#signin">Sign in</a> to keep your events and groups in one place.</p>`;
+}
+// A signed-in player's first sign-up fills in their account's name and handicap.
+function rememberMe(own, name, hv) {
+  if (own || !signedIn || !store.saveProfile || (profile && profile.name)) return;
+  profile = { name, hcp: hv === '' ? '' : +hv };
+  store.saveProfile(profile).catch(() => {});
+}
+function renderSignIn() {
+  setHero('<div class="txt"><h1>Sign in</h1><p>One account for organizing and for playing.</p></div>');
+  if (!store.supa) { $('view').innerHTML = '<div class="wrap"><section class="card"><p>Accounts work on the live site.</p></section></div>'; return; }
+  if (signedIn) { $('view').innerHTML = `<div class="wrap"><section class="card"><p>You're signed in as ${esc(authEmail)}.</p><a class="btn" href="#events">Go to your groups and events</a></section></div>`; return; }
+  $('view').innerHTML = `<div class="wrap">${signInCard()}</div>`; bindAuth();
+}
+function renderAccount() {
+  setHero('<div class="txt"><h1>Your account</h1><p>Your name and handicap fill in sign-up forms for you.</p></div>');
+  if (!store.supa || !signedIn) return renderSignIn();
+  const p = profile || { name: '', hcp: '' };
+  $('view').innerHTML = `<div class="wrap"><section class="card"><p class="note" style="margin-top:0">Signed in as ${esc(authEmail)}</p>
+    <form id="accf" novalidate>
+      <div class="cols"><div><label for="ac-name">Your name</label><input type="text" id="ac-name" maxlength="40" autocomplete="name" value="${esc(p.name)}"></div>
+      <div><label for="ac-hcp">Handicap index</label><input type="number" id="ac-hcp" step="0.1" min="-10" max="54" inputmode="decimal" value="${esc(p.hcp)}"></div></div>
+      <p class="note" style="margin:-4px 0 0">For a plus handicap, put a minus sign: +2.0 is -2. Changing it here doesn't change events you've already signed up for.</p>
+      <p class="err" id="acerr" role="alert"></p>
+      <div class="btnrow"><button class="btn gold" type="submit" id="acsave">Save</button><button type="button" class="btn" id="signout">Sign out</button></div>
+    </form></section></div>`;
+  bindAuth();
+  $('accf').addEventListener('submit', async e => {
+    e.preventDefault();
+    const hv = $('ac-hcp').value.trim();
+    if (hv !== '' && !(+hv >= -10 && +hv <= 54)) { $('acerr').textContent = 'Handicap index must be between -10 and 54.'; return; }
+    const next = { name: $('ac-name').value.trim(), hcp: hv === '' ? '' : Math.round(+hv * 10) / 10 };
+    $('acsave').disabled = true;
+    try { await store.saveProfile(next); profile = next; $('acerr').className = 'ok'; $('acerr').textContent = 'Saved.'; }
+    catch (err) { $('acerr').className = 'err'; $('acerr').textContent = 'Couldn’t save. Check your connection and try again.'; }
+    $('acsave').disabled = false;
+  });
+}
+
+/* ---------- groups: a roster and a series of events ---------- */
+let curGroup = { id: null };
+function openGroup(id) {
+  if (curGroup.id === id) return renderGroup();
+  if (curGroup.unsub) curGroup.unsub();
+  curGroup = { id, g: undefined };
+  curGroup.unsub = store.group ? store.group(id, g => { curGroup.g = g; if (route().v === 'group' && route().id === id) renderGroup(); }, () => { if (curGroup.g === undefined) { curGroup.g = null; renderGroup(); } }) : null;
+  if (!store.group) curGroup.g = null;
+  renderGroup();
+}
+function renderGroup() {
+  const g = curGroup.g;
+  if (g === undefined) { setHero('<div class="txt"><h1>Loading group…</h1></div>'); $('view').innerHTML = '<div class="wrap"><section class="card"><p class="note">Loading…</p></section></div>'; return; }
+  if (g === null) {
+    setHero('<div class="txt"><h1>Group not found</h1><p>The link may be wrong, or the organizer removed this group.</p></div>');
+    $('view').innerHTML = '<div class="wrap"><section class="card"><a class="btn" href="#events">Go back</a></section></div>'; return;
+  }
+  const own = !!g.isOwner, t = today();
+  const mine = own ? [] : g.members.filter(m => m.by && m.by === me);
+  g.events.forEach(e => { counts[e.id] = e.count || 0; });
+  const up = g.events.filter(e => !e.date || e.date >= t).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.time || '').localeCompare(b.time || ''));
+  const past = g.events.filter(e => e.date && e.date < t).sort((a, b) => b.date.localeCompare(a.date));
+  setHero(`<div class="txt"><span class="grouplink">Group</span><h1>${esc(g.name)}</h1><p>${g.members.length} member${g.members.length === 1 ? '' : 's'} · ${g.events.length} event${g.events.length === 1 ? '' : 's'}</p></div>`);
+  const hcpTxt = m => (m.hcp !== '' && m.hcp != null ? 'Index ' + (+m.hcp < 0 ? '+' + -m.hcp : m.hcp) : '');
+  const joinHtml = own ? `<h2>Add a member</h2><p class="note" style="margin:-6px 0 12px">Add people who haven't joined themselves.</p>
+      <form id="gjf" novalidate>
+        <div><label for="gj-name">Name <span class="req">*</span></label><input type="text" id="gj-name" maxlength="40" autocomplete="off"></div>
+        <div><label for="gj-hcp">Handicap index</label><input type="number" id="gj-hcp" step="0.1" min="-10" max="54" inputmode="decimal"></div>
+        <p class="err" id="gjerr" role="alert"></p><button class="btn gold" type="submit" id="gjsave">Add member</button></form>`
+    : mine.length ? `<h2>You're in this group</h2><p class="ok">You're a member as ${mine.map(m => esc(m.name)).join(', ')}.</p><p class="note">Sign up for each event from the schedule. The organizer may also add the whole group to an event.</p>`
+    : g.status === 'closed' ? '<h2>Join this group</h2><p>This group isn’t taking new members. Ask the organizer to add you.</p>'
+    : !canWrite ? '<h2>Join this group</h2><p>This preview can only show the group. Ask the organizer to add you.</p>'
+    : `<h2>Join this group</h2>${guestNote().replace('Your sign-up is saved', 'Joining is saved').replace('Signing up as a guest', 'Joining as a guest')}
+      <form id="gjf" novalidate>
+        <div><label for="gj-name">Name <span class="req">*</span></label><input type="text" id="gj-name" maxlength="40" autocomplete="name" value="${profile ? esc(profile.name) : ''}"></div>
+        <div><label for="gj-hcp">Handicap index</label><input type="number" id="gj-hcp" step="0.1" min="-10" max="54" inputmode="decimal" value="${profile ? esc(profile.hcp) : ''}"></div>
+        <p class="note" style="margin:-4px 0 0">For a plus handicap, put a minus sign: +2.0 is -2.</p>
+        <p class="err" id="gjerr" role="alert"></p><button class="btn gold" type="submit" id="gjsave">Join group</button></form>`;
+  $('view').innerHTML = `<div class="wrap two">
+    <section class="card full"><div class="lbhead"><h2>Schedule</h2>${own ? `<a class="btn gold sm" href="#new-${esc(g.id)}">Add an event</a>` : ''}</div>
+      ${g.notes ? `<p class="notes" style="margin-top:0">${esc(g.notes)}</p>` : ''}
+      ${up.length ? `<div class="elist">${up.map(evCard).join('')}</div>` : `<div class="empty">No upcoming events yet.${own ? ' Add one and it will show up here for everyone in the group.' : ''}</div>`}
+      ${past.length ? `<details class="past"><summary>Past events (${past.length})</summary><div class="elist">${past.map(evCard).join('')}</div></details>` : ''}
+      ${own && g.events.length ? '<p class="note">A new event copies the games, scoring, payouts and stakes from the group’s latest event.</p>' : ''}</section>
+    <section class="card">${joinHtml}</section>
+    <section class="card"><h2>Members</h2>${g.members.length ? `<ol class="plist">${g.members.map(m => `<li><div><span class="nm">${esc(m.name)}</span>${!own && m.by && m.by === me ? '<span class="me">You</span>' : ''}<span class="sub">${esc(hcpTxt(m))}</span></div>
+      ${own || (m.by && m.by === me) ? `<button class="btn sm" data-rmm="${esc(m.id)}" aria-label="${own ? 'Remove ' + esc(m.name) : 'Leave the group'}">${own ? 'Remove' : 'Leave'}</button>` : '<span></span>'}</li>`).join('')}</ol>` : '<div class="empty">No members yet.</div>'}</section>
+    ${own ? `<section class="card full"><h2>Organizer tools</h2>
+      <label for="glink">Share this link so people can join the group and see its events</label>
+      <div class="share"><input id="glink" readonly value="${esc(groupUrl(g.id))}"><button class="btn pri" data-gcopy="${esc(g.id)}" data-label="Copy group link">Copy group link</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+        <a class="btn" href="#editgroup-${esc(g.id)}">Edit group</a>
+        <button class="btn" id="gtoggle">${g.status === 'closed' ? 'Let people join again' : 'Stop new members joining'}</button>
+        <button class="btn" id="gdel">Delete group</button><span id="gconfirm"></span>
+      </div></section>` : ''}
+  </div>`;
+  const f = $('gjf');
+  if (f) f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = $('gj-name').value.trim(), hv = $('gj-hcp').value.trim();
+    if (!name) { $('gjerr').textContent = 'Enter a name.'; $('gj-name').focus(); return; }
+    if (g.members.some(m => m.name.toLowerCase() === name.toLowerCase())) { $('gjerr').textContent = name + ' is already in the group.'; return; }
+    if (hv !== '' && !(+hv >= -10 && +hv <= 54)) { $('gjerr').textContent = 'Handicap index must be between -10 and 54.'; return; }
+    $('gjsave').disabled = true;
+    try {
+      await store.joinGroup(g.id, { name, hcp: hv === '' ? '' : +hv, by: own ? null : me, at: new Date().toISOString() });
+      rememberMe(own, name, hv);
+      if (own && $('gj-name')) { $('gj-name').value = ''; $('gj-hcp').value = ''; $('gjsave').disabled = false; $('gj-name').focus(); }
+    } catch (err) {
+      $('gjsave').disabled = false;
+      const c = err && err.code;
+      $('gjerr').textContent = c === 'name_taken' ? name + ' is already in the group.' : c === 'group_closed' ? 'This group isn’t taking new members.' : c === 'group_not_found' ? 'This group no longer exists.' : 'Couldn’t save. Check your connection and try again.';
+    }
+  });
+  const gt = $('gtoggle'); if (gt) gt.onclick = () => store.patchGroup(g.id, { status: g.status === 'closed' ? 'open' : 'closed' }).catch(() => {});
+  const gd = $('gdel'); if (gd) gd.onclick = () => {
+    $('gconfirm').innerHTML = '<span class="note" style="margin:0 6px">Delete this group? Its events stay, they just won’t be in a group.</span><button class="btn warn sm" id="gyes">Delete</button> <button class="btn sm" id="gno">Cancel</button>';
+    $('gyes').focus();
+    $('gyes').onclick = async () => { await store.deleteGroup(g.id); location.hash = 'events'; };
+    $('gno').onclick = () => { $('gconfirm').innerHTML = ''; };
+  };
+}
+function renderGroupForm(id) {
+  const g = id ? groupsList.find(x => x.id === id) || (curGroup.id === id && curGroup.g) || null : {};
+  setHero(`<div class="txt"><h1>${id ? 'Edit group' : 'Create a group'}</h1><p>A group keeps one roster and one link for a series of events: a weekly game, a league, a trip.</p></div>`);
+  if (!organizer || !store.saveGroup) { $('view').innerHTML = store.supa ? `<div class="wrap">${signInCard()}</div>` : '<div class="wrap"><section class="card"><p>Only organizers can create groups.</p></section></div>'; bindAuth(); return; }
+  if (id && !g) { $('view').innerHTML = groupsLoaded ? '<div class="wrap"><section class="card"><p>You can only edit groups you organize.</p></section></div>' : '<div class="wrap"><section class="card"><p class="note">Loading…</p></section></div>'; return; }
+  $('view').innerHTML = `<div class="wrap"><section class="card"><form id="grf" novalidate>
+    <div><label for="gr-name">Group name <span class="req">*</span></label><input type="text" id="gr-name" maxlength="60" placeholder="Tuesday Night Fight" value="${esc(g.name)}"></div>
+    <div><label for="gr-notes">About the group</label><textarea id="gr-notes" maxlength="600" placeholder="Every Tuesday, first tee 4:30. Cock Fight with skins.">${esc(g.notes)}</textarea></div>
+    <p class="err" id="grerr" role="alert"></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn gold" type="submit" id="grsave">${id ? 'Save changes' : 'Create group and get link'}</button><a class="btn" href="${id ? '#g-' + esc(id) : '#events'}">Cancel</a></div>
+  </form></section></div>`;
+  $('gr-name').focus();
+  $('grf').addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = $('gr-name').value.trim();
+    if (!name) { $('grerr').textContent = 'Give the group a name.'; $('gr-name').focus(); return; }
+    $('grsave').disabled = true;
+    try { const gid = await store.saveGroup(id || null, { name, notes: $('gr-notes').value.trim() }); location.hash = 'g-' + gid; }
+    catch (err) { $('grsave').disabled = false; $('grerr').textContent = 'Couldn’t save the group. If the database was just updated, try again in a minute. Otherwise check your connection.'; }
+  });
+}
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-gcopy]'); if (c) copy(groupUrl(c.dataset.gcopy), c);
+  const r = e.target.closest('[data-rmm]'); if (r && curGroup.id) store.removeMember(curGroup.id, r.dataset.rmm).catch(() => {});
+});
+
 /* ---------- routing ---------- */
 function route() {
   const h = location.hash.slice(1);
@@ -1062,16 +1356,31 @@ function route() {
   if (h.startsWith('edit-')) return { v: 'edit', id: h.slice(5) };
   if (h.startsWith('score-')) return { v: 'score', id: h.slice(6).split('.')[0], key: h.slice(6).split('.')[1] || '' };
   if (h === 'new') return { v: 'new' };
+  if (h.startsWith('new-')) return { v: 'new', group: h.slice(4) };
+  if (h.startsWith('g-')) return { v: 'group', id: h.slice(2) };
+  if (h === 'newgroup') return { v: 'newgroup' };
+  if (h.startsWith('editgroup-')) return { v: 'editgroup', id: h.slice(10) };
+  if (h === 'account') return { v: 'account' };
+  if (h === 'signin') return { v: 'signin' };
   return { v: 'list' };
 }
 function show() {
   if (!store) return;
   const r = route();
   $('newbtn').hidden = !organizer || r.v === 'new';
+  const ab = $('acctbtn');
+  if (ab) { ab.hidden = !store.supa || r.v === 'account' || r.v === 'signin'; ab.textContent = signedIn ? 'Account' : 'Sign in'; ab.href = signedIn ? '#account' : '#signin'; }
+  if (r.v !== 'signin') { try { sessionStorage.setItem('cf.after.pending', location.hash.slice(1)); } catch (e) {} }
+  if (r.v !== 'group' && curGroup.unsub) { curGroup.unsub(); curGroup = { id: null }; }
   if (r.v === 'score' && r.key) { rememberScoreKey(r.id, r.key); history.replaceState(null, '', location.pathname + location.search + '#score-' + r.id); if (cur.id === r.id) { cur.id = null; } }
   if (r.v === 'event' || r.v === 'score') openEvent(r.id);
   else if (r.v === 'new') renderForm();
   else if (r.v === 'edit') renderForm(r.id);
+  else if (r.v === 'group') openGroup(r.id);
+  else if (r.v === 'newgroup') renderGroupForm();
+  else if (r.v === 'editgroup') renderGroupForm(r.id);
+  else if (r.v === 'account') renderAccount();
+  else if (r.v === 'signin') renderSignIn();
   else renderList();
   window.scrollTo(0, 0);
 }
@@ -1094,11 +1403,15 @@ async function boot() {
     try {
       sbClient = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true } });
       const { data } = await sbClient.auth.getSession();
-      if (/[?&](code|error)=/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);
+      const fromLink = /[?&](code|error)=/.test(location.search);
+      if (fromLink) history.replaceState(null, '', location.pathname + location.hash);
       const session = data && data.session;
-      organizer = !!session; authEmail = session ? session.user.email || '' : '';
+      signedIn = organizer = !!session; authEmail = session ? session.user.email || '' : '';
+      // back to the page they signed in from
+      try { const back = localStorage.getItem('cf.after'); if (fromLink && session && back != null) { localStorage.removeItem('cf.after'); if (back && back !== 'signin') history.replaceState(null, '', location.pathname + '#' + back); } } catch (e) {}
       me = session ? session.user.id : deviceId();
       store = sbStore(sbClient, me, organizer); canWrite = true;
+      if (signedIn) { try { profile = await withTimeout(store.profile(), 8000); } catch (e) { profile = null; } }
     } catch (e) { store = null; }
   }
   if (store) { startEvents(); return; }
@@ -1127,6 +1440,10 @@ function startEvents() {
     watchCounts();
     if (route().v === 'list') renderList();
   }, () => { eventsLoaded = true; clearTimeout(t); if (route().v === 'list') renderList(); });
+  if (store.groups) {
+    store.groups(list => { groupsList = list; groupsLoaded = true; if (route().v === 'list') renderList(); });
+    store.mine(x => { myStuff = x; if (route().v === 'list') renderList(); });
+  }
   show();
 }
 boot();

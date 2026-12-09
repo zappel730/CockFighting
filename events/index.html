@@ -194,6 +194,10 @@ textarea{min-height:90px;resize:vertical}
 .ptchip.up strong{color:var(--green2)}
 .ptchip.down strong{color:var(--red)}
 .elist{display:grid;gap:12px}
+.gicon{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font:800 24px Urbanist,sans-serif;background:var(--green);color:#fff}
+.grouplink{display:inline-block;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:inherit;opacity:.85;margin-bottom:4px}
+a.grouplink:hover{opacity:1}
+.ticks{margin:0 0 14px;padding-left:20px}.ticks li{margin:4px 0}
 .ev{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start;padding:16px;border:1px solid var(--line);border-radius:16px}
 .ev h3 a{text-decoration:none}
 .ev h3 a:hover{text-decoration:underline}
@@ -223,6 +227,7 @@ details.past summary{cursor:pointer;font-weight:700;min-height:44px;display:flex
   <div class="bar">
     <a class="logo" href="#events"><svg aria-hidden="true"><use href="#mk"/></svg><span>CockFighting</span></a>
     <span class="grow"></span>
+    <a class="btn sm" href="#signin" id="acctbtn" hidden>Sign in</a>
     <a class="btn gold sm" href="#new" id="newbtn" hidden>Create event</a>
   </div>
   <div id="banner"></div>
