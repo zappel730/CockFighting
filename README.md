@@ -24,4 +24,7 @@ Event sign-ups on the live site are stored in Supabase.
 - `supabase/schema.sql` creates the tables and access rules. Paste it into the Supabase SQL Editor and run it. It is safe to run again.
 - `events/config.js` holds the Project URL and the publishable key. Both are meant to be public.
 - Never commit the secret / service_role key or the database password.
-- Golfers sign up without an account. Organizers sign in with an emailed link and can only manage their own events.
+- Organizers must sign in (emailed link) and can only manage their own groups and events.
+- Golfers can sign in too, so their groups and sign-ups follow them across devices, or sign up as guests with no account.
+- Groups keep one roster and one link for a series of events. An organizer can add every member to a group event at once,
+  and a new event in a group copies the settings of the group's latest event.
