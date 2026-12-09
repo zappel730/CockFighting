@@ -29,12 +29,13 @@ create table if not exists public.events (
 -- Added later (kept separate so re-running this file updates an existing database):
 --   teams: the organizer's saved teams, {"size": 4, "tiers": true, "list": [[signup ids], ...]}
 --   max_players: up to 1000 (0 or empty means no limit)
---   scoring: Cock Fight points for each hole result, {"points": {"albatross": 8, "eagle": 5, ...}}
+--   scoring: Cock Fight setup, {"points": {"albatross": 16, "eagle": 8, ...},
+--            "tees": [{"id": "b", "name": "Blue", "rating": 72.4, "slope": 131, "par": 72}, ...]}
 alter table public.events add column if not exists teams jsonb;
 alter table public.events add column if not exists scoring jsonb;
 alter table public.events drop constraint if exists events_scoring_check;
 alter table public.events add constraint events_scoring_check
-  check (scoring is null or (jsonb_typeof(scoring) = 'object' and pg_column_size(scoring) < 4000));
+  check (scoring is null or (jsonb_typeof(scoring) = 'object' and pg_column_size(scoring) < 20000));
 alter table public.events drop constraint if exists events_teams_check;
 alter table public.events add constraint events_teams_check
   check (teams is null or (jsonb_typeof(teams) = 'object' and pg_column_size(teams) < 200000));
@@ -52,6 +53,10 @@ create table if not exists public.signups (
   created_at    timestamptz not null default now()
 );
 create index if not exists signups_event_idx on public.signups (event_id, created_at);
+-- Added later: the id of the tees this player plays (one of the event's scoring.tees).
+alter table public.signups add column if not exists tee text;
+alter table public.signups drop constraint if exists signups_tee_check;
+alter table public.signups add constraint signups_tee_check check (char_length(tee) <= 40);
 
 -- ---------- table access: organizers only, through row level security ----------
 alter table public.events  enable row level security;
@@ -59,7 +64,8 @@ alter table public.signups enable row level security;
 
 revoke all on public.events, public.signups from anon, authenticated;
 grant select, insert, update, delete on public.events to authenticated;
-grant select (id, event_id, name, handicap, note, created_at), delete on public.signups to authenticated;
+grant select (id, event_id, name, handicap, note, tee, created_at), delete on public.signups to authenticated;
+grant update (handicap, tee) on public.signups to authenticated;
 
 drop policy if exists "organizers read own events"   on public.events;
 drop policy if exists "organizers create events"     on public.events;
@@ -72,10 +78,14 @@ create policy "organizers delete own events" on public.events for delete to auth
 
 drop policy if exists "organizers read sign-ups to own events"   on public.signups;
 drop policy if exists "organizers remove sign-ups to own events" on public.signups;
+drop policy if exists "organizers edit sign-ups to own events" on public.signups;
 create policy "organizers read sign-ups to own events" on public.signups for select to authenticated
   using (exists (select 1 from public.events e where e.id = event_id and e.owner_id = (select auth.uid())));
 create policy "organizers remove sign-ups to own events" on public.signups for delete to authenticated
   using (exists (select 1 from public.events e where e.id = event_id and e.owner_id = (select auth.uid())));
+create policy "organizers edit sign-ups to own events" on public.signups for update to authenticated
+  using (exists (select 1 from public.events e where e.id = event_id and e.owner_id = (select auth.uid())))
+  with check (exists (select 1 from public.events e where e.id = event_id and e.owner_id = (select auth.uid())));
 
 -- ---------- public actions: work for anyone who has the event's id ----------
 
@@ -90,14 +100,16 @@ as $$
     'games', to_jsonb(e.games), 'fee', e.fee, 'notes', e.notes, 'status', e.status, 'teams', e.teams, 'scoring', e.scoring,
     'is_owner', coalesce(e.owner_id = auth.uid(), false),
     'signups', coalesce((
-      select jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'handicap', s.handicap, 'note', s.note, 'created_at', s.created_at)
+      select jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'handicap', s.handicap, 'note', s.note, 'tee', s.tee, 'created_at', s.created_at)
                        order by s.created_at, s.id)
       from public.signups s where s.event_id = e.id), '[]'::jsonb))
   from public.events e where e.id = p_event;
 $$;
 
 -- Sign up. Returns the new sign-up's id and a private token that lets this device remove it later.
-create or replace function public.join_event(p_event uuid, p_name text, p_handicap numeric default null, p_note text default null)
+-- p_tee is the id of one of the event's tees; anything else is ignored.
+drop function if exists public.join_event(uuid, text, numeric, text);
+create or replace function public.join_event(p_event uuid, p_name text, p_handicap numeric default null, p_note text default null, p_tee text default null)
 returns jsonb
 language plpgsql volatile security definer set search_path = ''
 as $$
@@ -124,8 +136,10 @@ begin
   if (select count(*) from public.signups where event_id = p_event) >= cap then
     raise exception 'event_full' using errcode = 'P0001';
   end if;
-  insert into public.signups (event_id, name, handicap, note)
-    values (p_event, n, p_handicap, nullif(btrim(coalesce(p_note, '')), ''))
+  insert into public.signups (event_id, name, handicap, note, tee)
+    values (p_event, n, p_handicap, nullif(btrim(coalesce(p_note, '')), ''),
+            case when exists (select 1 from jsonb_array_elements(case when jsonb_typeof(e.scoring -> 'tees') = 'array' then e.scoring -> 'tees' else '[]'::jsonb end) t
+                              where t ->> 'id' = p_tee) then p_tee end)
     returning * into s;
   return jsonb_build_object('id', s.id, 'cancel_token', s.cancel_token);
 end;
@@ -143,8 +157,8 @@ end;
 $$;
 
 revoke all on function public.get_event(uuid) from public;
-revoke all on function public.join_event(uuid, text, numeric, text) from public;
+revoke all on function public.join_event(uuid, text, numeric, text, text) from public;
 revoke all on function public.leave_event(uuid, uuid) from public;
 grant execute on function public.get_event(uuid) to anon, authenticated;
-grant execute on function public.join_event(uuid, text, numeric, text) to anon, authenticated;
+grant execute on function public.join_event(uuid, text, numeric, text, text) to anon, authenticated;
 grant execute on function public.leave_event(uuid, uuid) to anon, authenticated;

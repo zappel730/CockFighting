@@ -17,9 +17,12 @@ t('results relative to par', () => {
   assert.strictEqual(C.result(null, 4), null);
   assert.strictEqual(C.result('', 4), null);
 });
-t('default points', () => {
-  assert.strictEqual(C.points(3, 4), 2);
-  assert.strictEqual(C.points(9, 4), -5);
+t('default points are standard quota points', () => {
+  assert.strictEqual(C.points(4, 4), 2);   // par
+  assert.strictEqual(C.points(3, 4), 4);   // birdie
+  assert.strictEqual(C.points(5, 4), 1);   // bogey
+  assert.strictEqual(C.points(9, 4), 0);
+  assert.strictEqual(C.points(2, 5), 16);
   assert.strictEqual(C.points(null, 4), null);
 });
 t('organizer points', () => {
@@ -31,11 +34,39 @@ t('organizer points', () => {
 t('bad values fall back and are kept in range', () => {
   const p = C.normalize({ birdie: '3.3', par: 'abc', bogey: '', eagle: 500, double: -99 });
   assert.strictEqual(p.birdie, 3.5);
-  assert.strictEqual(p.par, 0);
-  assert.strictEqual(p.bogey, -1);
+  assert.strictEqual(p.par, 2);
+  assert.strictEqual(p.bogey, 1);
   assert.strictEqual(p.eagle, 50);
   assert.strictEqual(p.double, -50);
-  assert.strictEqual(p.albatross, 8);
+  assert.strictEqual(p.albatross, 16);
   assert.deepStrictEqual(C.normalize(null), C.DEFAULT_POINTS);
+});
+const blue = { id: 'b', name: 'Blue', rating: 72.4, slope: 131, par: 72 };
+const white = { id: 'w', name: 'White', rating: 69.8, slope: 124, par: 72 };
+t('USGA course handicap', () => {
+  // 12.4 x 131/113 + 0.4 = 14.775 -> 15
+  assert.strictEqual(C.courseHandicap(12.4, blue), 15);
+  // 12.4 x 124/113 - 2.2 = 11.407 -> 11
+  assert.strictEqual(C.courseHandicap(12.4, white), 11);
+  // scratch from the whites gets strokes back: 0 + (69.8 - 72) = -2.2 -> -2
+  assert.strictEqual(C.courseHandicap(0, white), -2);
+  // plus 2.0 index from the blues: -2 x 131/113 + 0.4 = -1.92 -> -2
+  assert.strictEqual(C.courseHandicap(-2, blue), -2);
+  // exactly .5 rounds up: 10 x 113/113 + 0.5 = 10.5 -> 11
+  assert.strictEqual(C.courseHandicap(10, { name: 'X', rating: 72.5, slope: 113, par: 72 }), 11);
+  assert.strictEqual(C.courseHandicap('', blue), null);
+  assert.strictEqual(C.courseHandicap(10, null), null);
+});
+t('quota is 36 minus course handicap', () => {
+  assert.strictEqual(C.quota(12.4, blue), 21);
+  assert.strictEqual(C.quota(12.4, white), 25);
+  assert.strictEqual(C.quota(0, white), 38);
+  assert.strictEqual(C.quota(null, blue), null);
+});
+t('tee checks', () => {
+  assert.strictEqual(C.teeProblem(blue), null);
+  assert.strictEqual(C.teeProblem({ name: '', rating: 70, slope: 120, par: 72 }), 'name');
+  assert.strictEqual(C.teeProblem({ name: 'Red', rating: 70, slope: 200, par: 72 }), 'slope');
+  assert.strictEqual(C.teeProblem({ name: 'Red', rating: '', slope: 120, par: 72 }), 'rating');
 });
 console.log(n + ' tests passed');

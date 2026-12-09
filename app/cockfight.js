@@ -1,4 +1,5 @@
-/* Cock Fight points: the organizer sets how many points each hole result is worth.
+/* Cock Fight: a quota game. Each player's quota is 36 minus their USGA course handicap for the tees they play;
+   they earn points for each hole result (the organizer sets the points) and try to beat their quota.
    Used by the events page (setup) and, later, by the scorer. Works in the browser
    (window.Cockfight) and in Node (require). */
 (function (root) {
@@ -12,7 +13,9 @@
     ['double', 'Double bogey', 2],
     ['triple', 'Triple bogey or worse', 3]
   ];
-  const DEFAULT_POINTS = { albatross: 8, eagle: 5, birdie: 2, par: 0, bogey: -1, double: -3, triple: -5 };
+  // Standard quota points: a par is worth 2, so 18 pars = 36.
+  const DEFAULT_POINTS = { albatross: 16, eagle: 8, birdie: 4, par: 2, bogey: 1, double: 0, triple: 0 };
+  const QUOTA_BASE = 36;
   const MIN = -50, MAX = 50;
 
   // Which result a score is. Anything 3 or more under par counts as a double eagle,
@@ -44,7 +47,27 @@
 
   const fmt = v => (v > 0 ? '+' + v : String(v));
 
-  const api = { RESULTS, DEFAULT_POINTS, MIN, MAX, result, normalize, points, fmt };
+  // ---- tees, course handicap and quota ----
+  // A tee set: { id, name, rating (course rating), slope, par }. Limits follow the USGA's ranges for 18 holes.
+  const TEE_LIMITS = { rating: [55, 85], slope: [55, 155], par: [54, 80] };
+  function teeProblem(t) {
+    if (!t || !String(t.name || '').trim()) return 'name';
+    for (const k of ['rating', 'slope', 'par']) {
+      const v = Number(t[k]), [lo, hi] = TEE_LIMITS[k];
+      if (t[k] === '' || t[k] == null || !isFinite(v) || v < lo || v > hi) return k;
+    }
+    return null;
+  }
+  // USGA (World Handicap System): Handicap Index × Slope ÷ 113 + (Course Rating − Par), rounded to the nearest
+  // whole number. A plus handicap is a negative index here (+2.0 is -2). Returns null when anything is missing.
+  function courseHandicap(index, tee) {
+    if (index === '' || index == null || !isFinite(Number(index)) || !tee || teeProblem(tee)) return null;
+    const raw = Number(index) * Number(tee.slope) / 113 + (Number(tee.rating) - Number(tee.par));
+    return Math.round(raw + 1e-9);
+  }
+  function quota(index, tee) { const ch = courseHandicap(index, tee); return ch == null ? null : QUOTA_BASE - ch; }
+
+  const api = { RESULTS, DEFAULT_POINTS, QUOTA_BASE, MIN, MAX, TEE_LIMITS, result, normalize, points, fmt, teeProblem, courseHandicap, quota };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Cockfight = api;
 })(typeof window !== 'undefined' ? window : this);
