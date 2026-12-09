@@ -66,12 +66,12 @@ function sbStore(sb, me, signedIn) {
   const fromRow = r => ({
     id: r.id, name: r.name, date: r.event_date, time: r.tee_time ? String(r.tee_time).slice(0, 5) : '', course: r.course || '',
     max: r.max_players || 0, deadline: r.signup_deadline || '', games: r.games || [], fee: r.fee || '', notes: r.notes || '',
-    status: r.status, teams: r.teams || null, isOwner: r.is_owner != null ? !!r.is_owner : r.owner_id === me,
+    status: r.status, teams: r.teams || null, scoring: r.scoring || null, isOwner: r.is_owner != null ? !!r.is_owner : r.owner_id === me,
     count: Array.isArray(r.signups) && r.signups[0] && r.signups[0].count != null ? r.signups[0].count : undefined
   });
   const toRow = e => ({
     name: e.name, event_date: e.date, tee_time: e.time || null, course: e.course || null, max_players: e.max || null,
-    signup_deadline: e.deadline || null, games: e.games || [], fee: e.fee || null, notes: e.notes || null, status: e.status || 'open'
+    signup_deadline: e.deadline || null, games: e.games || [], fee: e.fee || null, notes: e.notes || null, status: e.status || 'open', scoring: e.scoring || null
   });
   const fail = error => { const msg = (error && error.message) || ''; const e = new Error(msg); e.code = /^[a-z_]+$/.test(msg) ? msg : (error && error.code) || 'unknown'; return e; };
   const kicks = new Set();
@@ -228,6 +228,25 @@ function bindAuth() {
   if (so) so.onclick = async () => { await sbClient.auth.signOut(); location.hash = ''; location.reload(); };
 }
 
+/* ---------- Cock Fight points ---------- */
+const CF = window.Cockfight;
+const pointsOf = ev => CF.normalize(ev && ev.scoring && ev.scoring.points);
+function pointsForm(ev) {
+  const pts = pointsOf(ev);
+  return `<fieldset class="pts" id="ptsbox"${(ev.games || []).includes('cockfight') ? '' : ' hidden'}>
+    <legend>Cock Fight points</legend>
+    <p class="note" style="margin:0 0 10px">Points each player earns for their score on a hole. Use minus numbers to take points away.</p>
+    <div class="ptsgrid">${CF.RESULTS.map(([k, n]) => `<div><label for="p-${k}">${esc(n)}</label><input type="number" id="p-${k}" data-pt="${k}" step="0.5" min="${CF.MIN}" max="${CF.MAX}" inputmode="decimal" value="${pts[k]}"></div>`).join('')}</div>
+    <button type="button" class="linkbtn" id="ptsreset" style="margin-top:10px">Reset to the standard points</button>
+  </fieldset>`;
+}
+function readPoints() {
+  const raw = {}; document.querySelectorAll('[data-pt]').forEach(i => { raw[i.dataset.pt] = i.value.trim(); });
+  for (const [k, n] of CF.RESULTS) { const v = Number(raw[k]); if (raw[k] === '' || !isFinite(v)) return { bad: k, name: n }; if (v < CF.MIN || v > CF.MAX) return { bad: k, name: n, range: true }; }
+  return { points: CF.normalize(raw) };
+}
+const pointsView = ev => `<div class="ptsview"><b>Cock Fight points per hole</b><div class="ptschips">${CF.RESULTS.map(([k, n]) => { const v = pointsOf(ev)[k]; return `<span class="ptchip ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${esc(n)} <strong>${esc(CF.fmt(v))}</strong></span>`; }).join('')}</div></div>`;
+
 /* ---------- create / edit ---------- */
 function renderForm(editId) {
   const e = editId ? events.find(x => x.id === editId) || {} : { max: '', games: ['cockfight'] };
@@ -246,12 +265,15 @@ function renderForm(editId) {
     </div>
     <div><label for="f-course">Course</label><input type="text" id="f-course" maxlength="60" placeholder="Course or club name" value="${esc(e.course)}"></div>
     <div><span id="glab" style="display:block;font-size:14px;color:var(--mute);font-weight:600;margin-bottom:6px">Games</span><div class="gpick" role="group" aria-labelledby="glab">${GAMES.map(([id, n]) => `<label><input type="checkbox" name="g" value="${id}"${(e.games || []).includes(id) ? ' checked' : ''}>${n}</label>`).join('')}</div></div>
+    ${pointsForm(e)}
     <div><label for="f-fee">Entry and stakes</label><input type="text" id="f-fee" maxlength="80" placeholder="$20 skins buy-in, $5 Nassau" value="${esc(e.fee)}"></div>
     <div><label for="f-notes">Notes for players</label><textarea id="f-notes" maxlength="600" placeholder="Shotgun start, carts included, bring cash for the skins pot.">${esc(e.notes)}</textarea></div>
     <p class="err" id="ferr" role="alert"></p>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn gold" type="submit" id="fsave">${editId ? 'Save changes' : 'Create event and get link'}</button><a class="btn" href="${editId ? '#e-' + esc(editId) : '#events'}">Cancel</a></div>
   </form></section></div>`;
   $('f-name').focus();
+  document.querySelectorAll('input[name=g]').forEach(c => c.addEventListener('change', () => { $('ptsbox').hidden = !document.querySelector('input[name=g][value=cockfight]').checked; }));
+  $('ptsreset').onclick = () => document.querySelectorAll('[data-pt]').forEach(i => { i.value = CF.DEFAULT_POINTS[i.dataset.pt]; });
   $('evf').addEventListener('submit', async ev => {
     ev.preventDefault();
     const v = id => $(id).value.trim();
@@ -259,10 +281,13 @@ function renderForm(editId) {
     if (!name) return fail('Give the event a name.', 'f-name');
     if (!date) return fail('Pick a date.', 'f-date');
     if (deadline && deadline > date) return fail('Sign-ups should close on or before the event date.', 'f-deadline');
+    const pr = readPoints();
+    if (pr.bad && !$('ptsbox').hidden) return fail(pr.range ? `Points for ${pr.name} must be between ${CF.MIN} and ${CF.MAX}.` : `Enter the points for ${pr.name}.`, 'p-' + pr.bad);
     const data = Object.assign({}, editId ? events.find(x => x.id === editId) : {}, {
       name, date, deadline, time: v('f-time'), course: v('f-course'), fee: v('f-fee'), notes: $('f-notes').value.trim(),
       max: Math.min(1000, Math.max(0, parseInt(v('f-max'), 10) || 0)), games: [...document.querySelectorAll('input[name=g]:checked')].map(x => x.value)
     });
+    if (data.games.includes('cockfight')) data.scoring = { points: pr.points };
     delete data.id;
     if (!editId) Object.assign(data, { status: 'open', createdBy: me, createdAt: new Date().toISOString() });
     $('fsave').disabled = true;
@@ -453,6 +478,7 @@ function renderEvent() {
   $('view').innerHTML = `<div class="wrap two">
     <section class="card full">${statusPill(ev, ps.length)}<div style="margin-top:12px">${meter(inList.length, max)}</div>
       <div class="facts">${ev.fee ? `<div><b>Entry and stakes</b><span>${esc(ev.fee)}</span></div>` : ''}${ev.deadline ? `<div><b>Sign-ups close</b><span>${esc(fmtDay(ev.deadline))}</span></div>` : ''}${ev.time ? `<div><b>First tee</b><span>${esc(fmtTime(ev.time))}</span></div>` : ''}</div>
+      ${(ev.games || []).includes('cockfight') ? pointsView(ev) : ''}
       ${ev.notes ? `<p class="notes">${esc(ev.notes)}</p>` : ''}</section>
     ${own ? '' : teamsView(ev, inList)}
     <section class="card">${formHtml}</section>

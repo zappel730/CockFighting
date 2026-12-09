@@ -10,6 +10,7 @@ Golf side-game tracker for players and golf clubs. The app never holds or moves 
 - `index.html` – marketing home page (the site's front page)
 - `brand/` – logo and font exploration
 - `tests/games.test.js` – scoring tests: `node tests/games.test.js`
+- `app/cockfight.js` – Cock Fight points per hole result; tests: `node tests/cockfight.test.js`
 
 ## Website
 

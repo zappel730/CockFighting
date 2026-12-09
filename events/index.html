@@ -117,6 +117,17 @@ textarea{min-height:90px;resize:vertical}
 .tierkeys{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:12px;font-size:14px;color:var(--mute);font-weight:600}
 .tierkey{display:inline-flex;align-items:center;gap:6px}
 .btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.pts{border:1.5px solid var(--line);border-radius:14px;padding:12px 16px 16px;margin:0}
+.pts legend{font-weight:700;font-size:17px;padding:0 6px}
+.pts[hidden]{display:none}
+.ptsgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:10px}
+.ptsview{margin-top:14px}
+.ptsview b{display:block;font-size:13px;color:var(--mute);font-weight:600;margin-bottom:6px}
+.ptschips{display:flex;flex-wrap:wrap;gap:6px}
+.ptchip{font-size:14px;font-weight:600;padding:4px 10px;border-radius:10px;background:var(--panel)}
+.ptchip strong{font-weight:800;margin-left:2px}
+.ptchip.up strong{color:var(--green2)}
+.ptchip.down strong{color:var(--red)}
 .elist{display:grid;gap:12px}
 .ev{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start;padding:16px;border:1px solid var(--line);border-radius:16px}
 .ev h3 a{text-decoration:none}
@@ -156,6 +167,7 @@ details.past summary{cursor:pointer;font-weight:700;min-height:44px;display:flex
 <main id="view"></main>
 
 <script src="vendor/supabase-2.119.2.js"></script>
+<script src="../app/cockfight.js"></script>
 <script src="config.js"></script>
 <script src="events.js"></script>
 </body>

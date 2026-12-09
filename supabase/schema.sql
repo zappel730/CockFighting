@@ -29,7 +29,12 @@ create table if not exists public.events (
 -- Added later (kept separate so re-running this file updates an existing database):
 --   teams: the organizer's saved teams, {"size": 4, "tiers": true, "list": [[signup ids], ...]}
 --   max_players: up to 1000 (0 or empty means no limit)
+--   scoring: Cock Fight points for each hole result, {"points": {"albatross": 8, "eagle": 5, ...}}
 alter table public.events add column if not exists teams jsonb;
+alter table public.events add column if not exists scoring jsonb;
+alter table public.events drop constraint if exists events_scoring_check;
+alter table public.events add constraint events_scoring_check
+  check (scoring is null or (jsonb_typeof(scoring) = 'object' and pg_column_size(scoring) < 4000));
 alter table public.events drop constraint if exists events_teams_check;
 alter table public.events add constraint events_teams_check
   check (teams is null or (jsonb_typeof(teams) = 'object' and pg_column_size(teams) < 200000));
@@ -82,7 +87,7 @@ as $$
   select jsonb_build_object(
     'id', e.id, 'name', e.name, 'event_date', e.event_date, 'tee_time', to_char(e.tee_time, 'HH24:MI'),
     'course', e.course, 'max_players', e.max_players, 'signup_deadline', e.signup_deadline,
-    'games', to_jsonb(e.games), 'fee', e.fee, 'notes', e.notes, 'status', e.status, 'teams', e.teams,
+    'games', to_jsonb(e.games), 'fee', e.fee, 'notes', e.notes, 'status', e.status, 'teams', e.teams, 'scoring', e.scoring,
     'is_owner', coalesce(e.owner_id = auth.uid(), false),
     'signups', coalesce((
       select jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'handicap', s.handicap, 'note', s.note, 'created_at', s.created_at)
