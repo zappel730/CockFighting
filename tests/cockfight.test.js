@@ -69,4 +69,78 @@ t('tee checks', () => {
   assert.strictEqual(C.teeProblem({ name: 'Red', rating: 70, slope: 200, par: 72 }), 'slope');
   assert.strictEqual(C.teeProblem({ name: 'Red', rating: '', slope: 120, par: 72 }), 'rating');
 });
+const PAR = [4, 4, 3, 5, 4, 4, 3, 4, 5, 4, 4, 3, 5, 4, 4, 3, 4, 5];   // 72
+const SI = [7, 3, 17, 1, 11, 9, 15, 5, 13, 8, 2, 18, 4, 12, 10, 16, 6, 14];
+const allPar = () => PAR.slice();
+t('handicap allowance', () => {
+  assert.strictEqual(C.playingHandicap(15, 100), 15);
+  assert.strictEqual(C.playingHandicap(15, 90), 14);    // 13.5 rounds up
+  assert.strictEqual(C.playingHandicap(15, 85), 13);    // 12.75
+  assert.strictEqual(C.playingHandicap(-2, 90), -2);    // -1.8
+  assert.strictEqual(C.playingHandicap(null, 90), null);
+});
+t('strokes per hole', () => {
+  assert.strictEqual(C.strokesOn(1, 1), 1); assert.strictEqual(C.strokesOn(1, 2), 0);
+  assert.strictEqual(C.strokesOn(20, 2), 2); assert.strictEqual(C.strokesOn(20, 3), 1);
+  assert.strictEqual(C.strokesOn(-1, 18), -1); assert.strictEqual(C.strokesOn(-1, 17), 0);
+});
+t('hole checks', () => {
+  assert.strictEqual(C.holesProblem(PAR, SI), null);
+  assert.strictEqual(C.holesProblem([], []), null);
+  assert.strictEqual(C.holesProblem(PAR.slice(0, 17), []), 'par');
+  assert.strictEqual(C.holesProblem(PAR, SI.map(v => (v === 18 ? 1 : v))), 'si');
+});
+t('individual quota: pars for 18 holes', () => {
+  const r = C.standings({ par: PAR }, [{ id: 'a', name: 'A', ch: 10, strokes: allPar() }], null);
+  const a = r.byId.a;
+  assert.strictEqual(a.quota, 26); assert.strictEqual(a.total, 36); assert.strictEqual(a.diff, 10); assert.strictEqual(a.thru, 18);
+});
+t('in progress is measured against quota pace', () => {
+  const r = C.standings({ par: PAR }, [{ id: 'a', name: 'A', ch: 18, strokes: PAR.slice(0, 9).map(p => p + 1) }], null);
+  // 9 bogeys = 9 points; quota 18 -> 9 holes of pace = 9 -> even
+  assert.strictEqual(r.byId.a.diff, 0); assert.strictEqual(r.byId.a.thru, 9);
+});
+t('allowance changes quota', () => {
+  const r = C.standings({ par: PAR, allowance: 80 }, [{ id: 'a', name: 'A', ch: 20, strokes: [] }], null);
+  assert.strictEqual(r.byId.a.quota, 20);
+});
+t('teams: combined vs better ball', () => {
+  // A: ch 0 (quota 36) pars every hole = 36 -> 0.   B: ch 18 (quota 18), bogeys = 18 -> 0
+  // C: ch 18 (quota 18): birdie on hole 1 then bogeys = 4 + 17 = 21 -> +3
+  const bogeys = PAR.map(p => p + 1), cCard = bogeys.slice(); cCard[0] = PAR[0] - 1;
+  const ps = [{ id: 'a', name: 'A', ch: 0, strokes: allPar() }, { id: 'b', name: 'B', ch: 18, strokes: bogeys }, { id: 'c', name: 'C', ch: 18, strokes: cCard }];
+  const comb = C.standings({ par: PAR }, ps, { list: [['a', 'b', 'c']], mode: 'combined' });
+  assert.strictEqual(comb.team[0].diff, 3); assert.strictEqual(comb.team[0].quota, 72);
+  // best 1 of 3 per hole: everyone is at 0 against their per-hole quota (A: 2-2, B and C: 1-1) except
+  // C's birdie on hole 1 (4 - 1 = +3), so the best ball is +3 on hole 1 and 0 elsewhere
+  const best1 = C.standings({ par: PAR }, ps, { list: [['a', 'b', 'c']], mode: 'best', count: 1 });
+  assert.strictEqual(best1.team[0].diff, 3); assert.strictEqual(best1.team[0].count, 1);
+  // best 2 of 3: hole 1 = +3 and 0, other holes 0 and 0
+  const best2 = C.standings({ par: PAR }, ps, { list: [['a', 'b', 'c']], mode: 'best', count: 2 });
+  assert.strictEqual(best2.team[0].diff, 3);
+  // B's hole 2 double bogey (0 points, -1 against quota pace) doesn't count in best 2 but does in combined
+  ps[1].strokes = bogeys.slice(); ps[1].strokes[1] = PAR[1] + 2;
+  assert.strictEqual(C.standings({ par: PAR }, ps, { list: [['a', 'b', 'c']], mode: 'best', count: 2 }).team[0].diff, 3);
+  assert.strictEqual(C.standings({ par: PAR }, ps, { list: [['a', 'b', 'c']], mode: 'combined' }).team[0].diff, 2);
+});
+t('teams are ranked best first', () => {
+  const ps = [{ id: 'a', name: 'A', ch: 10, strokes: allPar() }, { id: 'b', name: 'B', ch: 0, strokes: allPar() }];
+  const r = C.standings({ par: PAR }, ps, { list: [['b'], ['a']], mode: 'combined' });
+  assert.deepStrictEqual(r.team.map(x => x.n), [2, 1]);
+});
+t('skins: gross, carry-over', () => {
+  const ps = [{ id: 'a', name: 'A', ch: 0, strokes: [4, 4, 3] }, { id: 'b', name: 'B', ch: 0, strokes: [4, 3, 2] }];
+  const r = C.standings({ par: PAR, games: { skins: { on: true, carry: true } } }, ps, null);
+  // hole 1 tie carries, hole 2 B wins 2, hole 3 B wins 1
+  assert.deepStrictEqual(r.skins.won, { b: 3 });
+  const nc = C.standings({ par: PAR, games: { skins: { on: true, carry: false } } }, ps, null);
+  assert.deepStrictEqual(nc.skins.won, { b: 2 });
+});
+t('skins: net uses stroke index', () => {
+  // hole 4 is SI 1: B (course hcp 1) gets a stroke, so B's 5 beats A's 5 net
+  const s = n => { const a = Array(18).fill(null); a[3] = n; return a; };
+  const ps = [{ id: 'a', name: 'A', ch: 0, strokes: s(5) }, { id: 'b', name: 'B', ch: 1, strokes: s(5) }];
+  assert.deepStrictEqual(C.standings({ par: PAR, si: SI, games: { skins: { on: true, net: true } } }, ps, null).skins.won, { b: 1 });
+  assert.deepStrictEqual(C.standings({ par: PAR, si: SI, games: { skins: { on: true, net: false } } }, ps, null).skins.won, {});
+});
 console.log(n + ' tests passed');

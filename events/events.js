@@ -17,6 +17,12 @@ const parseDay = s => { const [y, m, d] = String(s || '').split('-').map(Number)
 const fmtDay = (s, o = { weekday: 'short', month: 'short', day: 'numeric' }) => { const d = parseDay(s); return d ? d.toLocaleDateString(undefined, o) : ''; };
 const fmtTime = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + pad2(m) + (h < 12 ? ' am' : ' pm'); };
 const shareUrl = id => SHARE_BASE + '#e-' + id;
+const scoreUrl = (id, key) => SHARE_BASE + '#score-' + id + (key ? '.' + key : '');
+// Scoring keys from scoring links, remembered on this device so a group can keep entering scores.
+const SK = 'cf.score.keys';
+function scoreKey(id) { try { return (JSON.parse(localStorage.getItem(SK)) || {})[id] || null; } catch (e) { return null; } }
+function rememberScoreKey(id, key) { try { const all = JSON.parse(localStorage.getItem(SK)) || {}; all[id] = key; localStorage.setItem(SK, JSON.stringify(all)); } catch (e) {} }
+const emptyCard = () => Array(18).fill(null);
 
 /* ---------- storage: shared db, or this device as a fallback ---------- */
 function dbStore(db) {
@@ -35,7 +41,8 @@ function dbStore(db) {
     },
     addPlayer: (id, p) => db.doc('events/' + id + '/players/' + newId()).set(p),
     updatePlayer: (id, pid, u) => db.doc('events/' + id + '/players/' + pid).update(u),
-    removePlayer: (id, pid) => db.doc('events/' + id + '/players/' + pid).delete()
+    removePlayer: (id, pid) => db.doc('events/' + id + '/players/' + pid).delete(),
+    setScore: (id, pid, hole, v, card) => db.doc('events/' + id + '/players/' + pid).update({ strokes: card })
   };
 }
 function localStore() {
@@ -56,7 +63,8 @@ function localStore() {
     async deleteEvent(id) { delete data.events[id]; delete data.players[id]; emit(); },
     async addPlayer(id, p) { (data.players[id] = data.players[id] || {})[newId()] = p; emit(); },
     async updatePlayer(id, pid, u) { if (data.players[id] && data.players[id][pid]) Object.assign(data.players[id][pid], u); emit(); },
-    async removePlayer(id, pid) { if (data.players[id]) delete data.players[id][pid]; emit(); }
+    async removePlayer(id, pid) { if (data.players[id]) delete data.players[id][pid]; emit(); },
+    async setScore(id, pid, hole, v) { const p = data.players[id] && data.players[id][pid]; if (!p) return; p.strokes = (p.strokes || emptyCard()).slice(); p.strokes[hole - 1] = v; emit(); }
   };
 }
 
@@ -68,7 +76,7 @@ function sbStore(sb, me, signedIn) {
   const fromRow = r => ({
     id: r.id, name: r.name, date: r.event_date, time: r.tee_time ? String(r.tee_time).slice(0, 5) : '', course: r.course || '',
     max: r.max_players || 0, deadline: r.signup_deadline || '', games: r.games || [], fee: r.fee || '', notes: r.notes || '',
-    status: r.status, teams: r.teams || null, scoring: r.scoring || null, isOwner: r.is_owner != null ? !!r.is_owner : r.owner_id === me,
+    status: r.status, teams: r.teams || null, scoring: r.scoring || null, live: !!r.live_scoring, canScore: !!r.can_score, scoreKey: r.score_key || '', isOwner: r.is_owner != null ? !!r.is_owner : r.owner_id === me,
     count: Array.isArray(r.signups) && r.signups[0] && r.signups[0].count != null ? r.signups[0].count : undefined
   });
   const toRow = e => ({
@@ -89,14 +97,15 @@ function sbStore(sb, me, signedIn) {
     if (watchers[id]) return watchers[id];
     const w = watchers[id] = { ev: new Set(), pl: new Set(), errs: new Set() };
     w.stop = poll(async () => {
-      const { data, error } = await sb.rpc('get_event', { p_event: id });
+      let { data, error } = await sb.rpc('get_event', { p_event: id, p_key: scoreKey(id) });
+      if (error && error.code === 'PGRST202') ({ data, error } = await sb.rpc('get_event', { p_event: id }));   // database not updated yet
       if (error && error.code !== '22P02') { w.errs.forEach(f => f(error)); return; }   // 22P02: not a valid event id
       const key = JSON.stringify([error ? null : data, tokens()]);
       if (key === w.last) return;
       w.last = key;
       const mine = tokens();
       const ev = !error && data ? fromRow(data) : null;
-      const ps = ((!error && data && data.signups) || []).map(s => ({ id: s.id, name: s.name, hcp: s.handicap == null ? '' : +s.handicap, note: s.note || '', tee: s.tee || '', at: s.created_at, by: mine[s.id] ? me : null }));
+      const ps = ((!error && data && data.signups) || []).map(s => ({ id: s.id, name: s.name, hcp: s.handicap == null ? '' : +s.handicap, note: s.note || '', tee: s.tee || '', strokes: (data.scores && data.scores[s.id]) || emptyCard(), at: s.created_at, by: mine[s.id] ? me : null }));
       w.ev.forEach(f => f(ev, false)); w.pl.forEach(f => f(ps, false));
     }, 15000);
     return w;
@@ -121,7 +130,7 @@ function sbStore(sb, me, signedIn) {
       refresh(); return data.id;
     },
     async patchEvent(id, p) {
-      const u = {}; if ('status' in p) u.status = p.status; if ('teams' in p) u.teams = p.teams;
+      const u = {}; if ('status' in p) u.status = p.status; if ('teams' in p) u.teams = p.teams; if ('live' in p) u.live_scoring = p.live;
       const { error } = await sb.from('events').update(u).eq('id', id); if (error) throw fail(error); refresh();
     },
     async deleteEvent(id) { const { error } = await sb.from('events').delete().eq('id', id); if (error) throw fail(error); refresh(); },
@@ -136,6 +145,10 @@ function sbStore(sb, me, signedIn) {
     async updatePlayer(eventId, pid, u) {
       const row = {}; if ('tee' in u) row.tee = u.tee || null; if ('hcp' in u) row.handicap = u.hcp === '' ? null : u.hcp;
       const { error } = await sb.from('signups').update(row).eq('id', pid); if (error) throw fail(error); refresh();
+    },
+    async setScore(eventId, pid, hole, v) {
+      const { error } = await sb.rpc('set_score', { p_event: eventId, p_signup: pid, p_hole: hole, p_strokes: v, p_key: scoreKey(eventId) });
+      if (error) throw fail(error); refresh();
     },
     async removePlayer(eventId, pid) {
       const t = tokens()[pid];
@@ -240,6 +253,10 @@ function bindAuth() {
 /* ---------- Cock Fight points ---------- */
 const CF = window.Cockfight;
 const pointsOf = ev => CF.normalize(ev && ev.scoring && ev.scoring.points);
+const gamesOf = ev => { const g = (ev && ev.scoring && ev.scoring.games) || {}; return { team: g.team !== false, individual: g.individual !== false, skins: Object.assign({}, CF.DEFAULT_GAMES.skins, g.skins) }; };
+const allowOf = ev => { const a = ev && ev.scoring && ev.scoring.allowance; return a === 0 || a ? Number(a) : 100; };
+// Everything the scoring engine needs from the event.
+const setupOf = ev => ({ points: pointsOf(ev), allowance: allowOf(ev), par: (ev.scoring && ev.scoring.par) || [], si: (ev.scoring && ev.scoring.si) || [], games: gamesOf(ev) });
 const teesOf = ev => (ev && ev.scoring && Array.isArray(ev.scoring.tees) ? ev.scoring.tees.filter(t => !CF.teeProblem(t)) : []);
 const isCF = ev => (ev.games || []).includes('cockfight');
 // Adds each player's tees, course handicap and quota (when the event is a Cock Fight with tees set up).
@@ -248,7 +265,8 @@ function withQuota(ev, ps) {
   ps.forEach(p => {
     p.teeObj = isCF(ev) ? byId[p.tee] || (tees.length === 1 ? tees[0] : null) : null;
     p.ch = p.teeObj ? CF.courseHandicap(p.hcp, p.teeObj) : null;
-    p.quota = p.ch == null ? null : CF.QUOTA_BASE - p.ch;
+    p.ph = CF.playingHandicap(p.ch, allowOf(ev));   // after the organizer's handicap allowance
+    p.quota = p.ph == null ? null : CF.QUOTA_BASE - p.ph;
   });
   return ps;
 }
@@ -283,11 +301,53 @@ function pointsForm(ev) {
     <p class="note" style="margin:0 0 10px">Course rating, slope and par for each set of tees (on the scorecard or the USGA's course rating site). Players pick their tees when they sign up.</p>
     <div id="teerows">${(ev.scoring && Array.isArray(ev.scoring.tees) && ev.scoring.tees.length ? ev.scoring.tees : [{}]).map(teeRow).join('')}</div>
     <button type="button" class="btn sm" id="teeadd" style="margin-top:8px">Add tees</button>
+    <h3 class="ptsh" style="margin-top:18px">Handicap allowance</h3>
+    <div class="cols"><div><label for="p-allow">Percent of course handicap</label><input type="number" id="p-allow" min="0" max="100" step="1" inputmode="numeric" value="${allowOf(ev)}"></div></div>
+    <p class="note" style="margin:6px 0 0">100 is full handicap. Quota = 36 − (course handicap × this percent), rounded.</p>
+    <h3 class="ptsh" style="margin-top:18px">Holes</h3>
+    <p class="note" style="margin:0 0 10px">Par for each hole is needed to count points. Stroke index (1 = hardest hole) is only needed for net skins. You can fill these in later.</p>
+    ${holesGrid(ev)}
+    <h3 class="ptsh" style="margin-top:18px">Games in this event</h3>
+    <div class="gopts">
+      <label class="tchk"><input type="checkbox" id="g-team"${gamesOf(ev).team ? ' checked' : ''}> Team quota <span class="note" style="margin:0">(set the team format when you build teams)</span></label>
+      <label class="tchk"><input type="checkbox" id="g-ind"${gamesOf(ev).individual ? ' checked' : ''}> Individual quota</label>
+      <label class="tchk"><input type="checkbox" id="g-skins"${gamesOf(ev).skins.on ? ' checked' : ''}> Skins</label>
+      <div class="subopts" id="skinopts"${gamesOf(ev).skins.on ? '' : ' hidden'}>
+        <label class="tchk"><input type="radio" name="g-sknet" value="gross"${gamesOf(ev).skins.net ? '' : ' checked'}> Gross</label>
+        <label class="tchk"><input type="radio" name="g-sknet" value="net"${gamesOf(ev).skins.net ? ' checked' : ''}> Net (uses the handicap allowance and stroke indexes)</label>
+        <label class="tchk"><input type="checkbox" id="g-carry"${gamesOf(ev).skins.carry ? ' checked' : ''}> Ties carry over to the next hole</label>
+      </div>
+    </div>
     <h3 class="ptsh" style="margin-top:18px">Points per hole</h3>
     <p class="note" style="margin:0 0 10px">Points each player earns for their score on a hole. Use minus numbers to take points away.</p>
     <div class="ptsgrid">${CF.RESULTS.map(([k, n]) => `<div><label for="p-${k}">${esc(n)}</label><input type="number" id="p-${k}" data-pt="${k}" step="0.5" min="${CF.MIN}" max="${CF.MAX}" inputmode="decimal" value="${pts[k]}"></div>`).join('')}</div>
     <button type="button" class="linkbtn" id="ptsreset" style="margin-top:10px">Reset to the standard points</button>
   </fieldset>`;
+}
+function holesGrid(ev) {
+  const par = (ev.scoring && ev.scoring.par) || [], si = (ev.scoring && ev.scoring.si) || [];
+  const half = (from, label) => `<div class="hgrid" role="group" aria-label="${label}">
+    <span class="hl">Hole</span>${[...Array(9)].map((_, i) => `<span class="hn">${from + i + 1}</span>`).join('')}
+    <span class="hl">Par</span>${[...Array(9)].map((_, i) => `<input type="number" data-par="${from + i}" min="3" max="6" inputmode="numeric" aria-label="Par, hole ${from + i + 1}" value="${esc(par[from + i] ?? '')}">`).join('')}
+    <span class="hl">SI</span>${[...Array(9)].map((_, i) => `<input type="number" data-si="${from + i}" min="1" max="18" inputmode="numeric" aria-label="Stroke index, hole ${from + i + 1}" value="${esc(si[from + i] ?? '')}">`).join('')}
+  </div>`;
+  return half(0, 'Front nine') + half(9, 'Back nine') + '<p class="note" id="partotal" style="margin:6px 0 0"></p>';
+}
+function readSetup() {
+  const a = $('p-allow').value.trim(), allowance = Number(a);
+  if (a === '' || !isFinite(allowance) || allowance < 0 || allowance > 100) return { msg: 'Handicap allowance must be between 0 and 100 percent.', focus: 'p-allow' };
+  const col = k => [...document.querySelectorAll(`[data-${k}]`)].sort((x, y) => x.dataset[k] - y.dataset[k]).map(i => i.value.trim());
+  let par = col('par'), si = col('si');
+  const empty = arr => arr.every(v => v === '');
+  if (!empty(par) && par.some(v => v === '')) return { msg: 'Fill in the par for every hole, or leave them all empty for now.' };
+  if (!empty(si) && si.some(v => v === '')) return { msg: 'Fill in the stroke index for every hole, or leave them all empty.' };
+  par = empty(par) ? [] : par.map(Number); si = empty(si) ? [] : si.map(Number);
+  const bad = CF.holesProblem(par, si);
+  if (bad === 'par') return { msg: 'Each hole’s par must be 3, 4, 5 or 6.' };
+  if (bad === 'si') return { msg: 'Stroke indexes must use each number from 1 to 18 once.' };
+  const skins = { on: $('g-skins').checked, net: (document.querySelector('input[name=g-sknet]:checked') || {}).value === 'net', carry: $('g-carry').checked };
+  if (skins.on && skins.net && !si.length) return { msg: 'Net skins need the stroke index for each hole.' };
+  return { setup: { allowance: Math.round(allowance), par, si, games: { team: $('g-team').checked, individual: $('g-ind').checked, skins } } };
 }
 function readPoints() {
   const raw = {}; document.querySelectorAll('[data-pt]').forEach(i => { raw[i.dataset.pt] = i.value.trim(); });
@@ -324,6 +384,9 @@ function renderForm(editId) {
   </form></section></div>`;
   $('f-name').focus();
   document.querySelectorAll('input[name=g]').forEach(c => c.addEventListener('change', () => { $('ptsbox').hidden = !document.querySelector('input[name=g][value=cockfight]').checked; }));
+  $('g-skins').onchange = () => { $('skinopts').hidden = !$('g-skins').checked; };
+  const parTotal = () => { const v = [...document.querySelectorAll('[data-par]')].map(i => Number(i.value) || 0); const t = v.reduce((x, y) => x + y, 0); $('partotal').textContent = t ? `Par: out ${v.slice(0, 9).reduce((x, y) => x + y, 0)}, in ${v.slice(9).reduce((x, y) => x + y, 0)}, total ${t}` : ''; };
+  document.querySelectorAll('[data-par]').forEach(i => i.addEventListener('input', parTotal)); parTotal();
   $('teeadd').onclick = () => { $('teerows').insertAdjacentHTML('beforeend', teeRow()); $('teerows').lastElementChild.querySelector('input').focus(); };
   $('teerows').addEventListener('click', e => { const d = e.target.closest('[data-tdel]'); if (d) { d.closest('.teerow').remove(); if (!$('teerows').children.length) $('teerows').insertAdjacentHTML('beforeend', teeRow()); } });
   $('ptsreset').onclick = () => document.querySelectorAll('[data-pt]').forEach(i => { i.value = CF.DEFAULT_POINTS[i.dataset.pt]; });
@@ -338,13 +401,14 @@ function renderForm(editId) {
     const tr = readTees();
     if (!$('ptsbox').hidden) {
       if (tr.msg) { fail(tr.msg); if (tr.bad) tr.bad.focus(); return; }
+      const sr = readSetup(); if (sr.msg) return fail(sr.msg, sr.focus);
       if (pr.bad) return fail(pr.range ? `Points for ${pr.name} must be between ${CF.MIN} and ${CF.MAX}.` : `Enter the points for ${pr.name}.`, 'p-' + pr.bad);
     }
     const data = Object.assign({}, editId ? events.find(x => x.id === editId) : {}, {
       name, date, deadline, time: v('f-time'), course: v('f-course'), fee: v('f-fee'), notes: $('f-notes').value.trim(),
       max: Math.min(1000, Math.max(0, parseInt(v('f-max'), 10) || 0)), games: [...document.querySelectorAll('input[name=g]:checked')].map(x => x.value)
     });
-    if (data.games.includes('cockfight')) data.scoring = { points: pr.points, tees: tr.tees };
+    if (data.games.includes('cockfight')) data.scoring = Object.assign({ points: pr.points, tees: tr.tees }, readSetup().setup);
     delete data.id;
     if (!editId) Object.assign(data, { status: 'open', createdBy: me, createdAt: new Date().toISOString() });
     $('fsave').disabled = true;
@@ -355,15 +419,16 @@ function renderForm(editId) {
 function fail(msg, focusId) { $('ferr').textContent = msg; if (focusId) $(focusId).focus(); }
 
 /* ---------- event page ---------- */
+const renderCur = () => (route().v === 'score' ? renderScore() : renderEvent());
 function openEvent(id) {
-  if (cur.id === id) return renderEvent();
+  if (cur.id === id) return renderCur();
   cur.unsubs.forEach(u => u());
   cur = { id, ev: undefined, players: [], unsubs: [], loaded: false };
   tb = null;
   const timer = setTimeout(() => { if (!cur.loaded) { const n = $('evload'); if (n) n.textContent = 'Can’t reach this event yet. It will appear when the connection returns.'; } }, 10000);
-  cur.unsubs.push(store.event(id, (ev, cache) => { cur.ev = ev; if (!cache) { cur.loaded = true; clearTimeout(timer); } if (route().id === id) renderEvent(); }, () => { cur.loaded = true; clearTimeout(timer); cur.ev = cur.ev || null; renderEvent(); }));
-  cur.unsubs.push(store.players(id, ps => { cur.players = sortPlayers(ps); if (route().id === id) renderEvent(); }, () => {}));
-  renderEvent();
+  cur.unsubs.push(store.event(id, (ev, cache) => { cur.ev = ev; if (!cache) { cur.loaded = true; clearTimeout(timer); } if (route().id === id) renderCur(); }, () => { cur.loaded = true; clearTimeout(timer); cur.ev = cur.ev || null; renderCur(); }));
+  cur.unsubs.push(store.players(id, ps => { cur.players = sortPlayers(ps); if (route().id === id) renderCur(); }, () => {}));
+  renderCur();
 }
 
 
@@ -394,7 +459,8 @@ function randomTeams(ps, size, tiers) {
   return teams;
 }
 const savedTeams = ev => (ev.teams && Array.isArray(ev.teams.list) ? ev.teams : null);
-const sameTeams = (a, b) => JSON.stringify(a ? [a.size, !!a.tiers, a.list] : null) === JSON.stringify(b ? [b.size, !!b.tiers, b.list] : null);
+const teamFmt = t => [t.mode === 'best' ? 'best' : 'combined', t.mode === 'best' ? Math.max(1, Math.min(+t.count || 1, t.size)) : 0];
+const sameTeams = (a, b) => JSON.stringify(a ? [a.size, !!a.tiers, a.list, teamFmt(a)] : null) === JSON.stringify(b ? [b.size, !!b.tiers, b.list, teamFmt(b)] : null);
 function cleanList(list, field) { const ids = new Set(field.map(p => p.id)); return list.map(t => t.filter(id => ids.has(id))); }
 
 function tierLegend(field, size) {
@@ -421,8 +487,10 @@ function teamsView(ev, field) {
 // The organizer's builder: team size, tiers on or off, randomize or pick by hand, then save.
 function teamBuilder(ev, field) {
   const st = savedTeams(ev);
-  if (!tb || !tb.dirty) tb = st ? { size: st.size, tiers: !!st.tiers, list: cleanList(st.list, field), dirty: false } : { size: tb ? tb.size : 4, tiers: tb ? tb.tiers : true, list: [], dirty: false };
+  if (!tb || !tb.dirty) tb = st ? { size: st.size, tiers: !!st.tiers, list: cleanList(st.list, field), mode: st.mode || 'combined', count: st.count || 1, dirty: false }
+    : { size: tb ? tb.size : 4, tiers: tb ? tb.tiers : true, list: [], mode: tb ? tb.mode : 'combined', count: tb ? tb.count : 1, dirty: false };
   else tb.list = cleanList(tb.list, field);
+  tb.count = Math.max(1, Math.min(tb.count || 1, tb.size));
   const byId = Object.fromEntries(field.map(p => [p.id, p]));
   const tm = tb.tiers ? tierMap(field, tb.size) : null;
   const placed = new Set(tb.list.flat());
@@ -441,6 +509,11 @@ function teamBuilder(ev, field) {
       <div><label for="t-size">Players per team</label><input type="number" id="t-size" min="2" max="10" inputmode="numeric" value="${tb.size}"></div>
       <label class="tchk"><input type="checkbox" id="t-tiers"${tb.tiers ? ' checked' : ''}> Split the field into tiers by handicap</label>
     </div>
+    ${isCF(ev) ? `<div class="tctl" style="margin-top:12px">
+      <div style="width:auto"><label for="t-mode">Team score</label><select id="t-mode"><option value="combined"${tb.mode === 'best' ? '' : ' selected'}>Combined: every player's points count</option><option value="best"${tb.mode === 'best' ? ' selected' : ''}>Better ball: the best players on each hole count</option></select></div>
+      ${tb.mode === 'best' && tb.size > 2 ? `<div style="width:auto"><label for="t-count">Counts on each hole</label><select id="t-count">${[...Array(tb.size)].map((_, i) => `<option value="${i + 1}"${tb.count === i + 1 ? ' selected' : ''}>Best ${i + 1} of ${tb.size}</option>`).join('')}</select></div>` : ''}
+    </div>
+    <p class="note">${tb.mode === 'best' ? `On each hole, the best ${tb.size > 2 ? tb.count : 1} score${(tb.size > 2 ? tb.count : 1) === 1 ? '' : 's'} on the team count. Each player's quota is spread evenly over 18 holes, so a player helps the team on a hole when they beat their share of quota there.` : 'The team score is every player’s points minus their quotas, added together.'}</p>` : ''}
     ${tb.tiers && field.length ? tierLegend(field, tb.size) : ''}
     <div class="btnrow">
       <button class="btn pri" id="t-rand" ${field.length < 2 ? 'disabled' : ''}>${T ? 'Randomize again' : 'Randomize teams'}</button>
@@ -460,6 +533,8 @@ function bindTeams(ev, field) {
   const redraw = () => setTimeout(() => { const y = window.scrollY; if (document.activeElement) document.activeElement.blur(); renderEvent(); window.scrollTo(0, y); }, 0);
   $('t-size').onchange = e => { const v = Math.min(10, Math.max(2, parseInt(e.target.value, 10) || 4)); tb.size = v; tb.dirty = true; redraw(); };
   $('t-tiers').onchange = e => { tb.tiers = e.target.checked; tb.dirty = true; redraw(); };
+  if ($('t-mode')) $('t-mode').onchange = e => { tb.mode = e.target.value; tb.dirty = true; redraw(); };
+  if ($('t-count')) $('t-count').onchange = e => { tb.count = +e.target.value; tb.dirty = true; redraw(); };
   $('t-rand').onclick = () => { tb.list = randomTeams(field, tb.size, tb.tiers); tb.dirty = true; redraw(); };
   $('t-hand').onclick = () => {
     if (tb.list.flat().length && !confirm('Start over with empty teams? This clears the current teams.')) return;
@@ -467,12 +542,12 @@ function bindTeams(ev, field) {
   };
   $('t-save').onclick = async () => {
     $('t-save').disabled = true;
-    try { await store.patchEvent(ev.id, { teams: { size: tb.size, tiers: tb.tiers, list: tb.list.filter(t => t.length) } }); tb.dirty = false; tb.list = tb.list.filter(t => t.length); redraw(); }
+    try { await store.patchEvent(ev.id, { teams: { size: tb.size, tiers: tb.tiers, list: tb.list.filter(t => t.length), mode: teamFmt(tb)[0], count: tb.size > 2 ? teamFmt(tb)[1] || 1 : 1 } }); tb.dirty = false; tb.list = tb.list.filter(t => t.length); redraw(); }
     catch (e) { $('t-save').disabled = false; $('t-err').textContent = 'Couldn’t save the teams. Check your connection and try again.'; }
   };
   const c = $('t-clear'); if (c) c.onclick = async () => {
     if (!confirm('Clear all teams? Players will no longer see them.')) return;
-    try { await store.patchEvent(ev.id, { teams: null }); tb = { size: tb.size, tiers: tb.tiers, list: [], dirty: false }; redraw(); }
+    try { await store.patchEvent(ev.id, { teams: null }); tb = { size: tb.size, tiers: tb.tiers, list: [], mode: tb.mode, count: tb.count, dirty: false }; redraw(); }
     catch (e) { $('t-err').textContent = 'Couldn’t clear the teams. Check your connection and try again.'; }
   };
   document.querySelectorAll('[data-mv]').forEach(sel => sel.onchange = () => {
@@ -523,12 +598,21 @@ function renderEvent() {
       ${st === 'closed' ? '<p class="note">Sign-ups are closed to players. As the organizer you can still add people.</p>' : ''}
     </form>`;
 
-  const row = p => `<li><div><span class="nm">${esc(p.name)}</span>${!own && p.by && p.by === me ? '<span class="me">You</span>' : ''}<span class="sub">${esc([p.hcp !== '' && p.hcp != null ? (isCF(ev) ? 'Index ' : 'Handicap ') + (+p.hcp < 0 ? '+' + -p.hcp : p.hcp) : '', p.teeObj && tees.length > 1 && !own ? p.teeObj.name + ' tees' : '', p.ch != null ? 'Course hcp ' + p.ch : '', p.note].filter(Boolean).join(' · '))}</span>${p.quota != null ? `<span class="quota">Quota ${p.quota}</span>` : isCF(ev) && tees.length ? `<span class="sub">${p.hcp === '' || p.hcp == null ? 'Needs a handicap index for a quota' : 'Needs tees for a quota'}</span>` : ''}${own && tees.length > 1 ? `<span class="rowtee">${teeSelect('t-' + p.id, p.tee && tees.some(t => t.id === p.tee) ? p.tee : '', 'Tees for ' + p.name).replace('<select ', `<select data-tee="${esc(p.id)}" class="mv" `)}</span>` : ''}</div>
+  const row = p => `<li><div><span class="nm">${esc(p.name)}</span>${!own && p.by && p.by === me ? '<span class="me">You</span>' : ''}<span class="sub">${esc([p.hcp !== '' && p.hcp != null ? (isCF(ev) ? 'Index ' : 'Handicap ') + (+p.hcp < 0 ? '+' + -p.hcp : p.hcp) : '', p.teeObj && tees.length > 1 && !own ? p.teeObj.name + ' tees' : '', p.ch != null ? 'Course hcp ' + p.ch : '', p.ch != null && p.ph !== p.ch ? 'Playing hcp ' + p.ph : '', p.note].filter(Boolean).join(' · '))}</span>${p.quota != null ? `<span class="quota">Quota ${p.quota}</span>` : isCF(ev) && tees.length ? `<span class="sub">${p.hcp === '' || p.hcp == null ? 'Needs a handicap index for a quota' : 'Needs tees for a quota'}</span>` : ''}${own && tees.length > 1 ? `<span class="rowtee">${teeSelect('t-' + p.id, p.tee && tees.some(t => t.id === p.tee) ? p.tee : '', 'Tees for ' + p.name).replace('<select ', `<select data-tee="${esc(p.id)}" class="mv" `)}</span>` : ''}</div>
     ${own || (p.by && p.by === me) ? `<button class="btn sm" data-rm="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">Remove</button>` : '<span></span>'}</li>`;
 
   const orgHtml = own ? `<section class="card full"><h2>Organizer tools</h2>
       <label for="sharelink">Share this link with your players</label>
       <div class="share"><input id="sharelink" readonly value="${esc(shareUrl(ev.id))}"><button class="btn pri" data-copy="${esc(ev.id)}" data-label="Copy link">Copy link</button></div>
+      ${isCF(ev) ? `<div class="livebox">
+        <div><b>Live scoring is ${ev.live ? 'on' : 'off'}</b><span class="note" style="display:block;margin:2px 0 0">${ev.live ? 'Anyone with the scoring link can enter scores. Turn it off when the round is done to lock the scores.' : 'Turn it on when play starts, then send the scoring link to each group. You can always enter scores yourself.'}</span></div>
+        <div class="btnrow" style="margin-top:0">
+          <button class="btn ${ev.live ? '' : 'pri'}" id="livetog">${ev.live ? 'Turn off live scoring' : 'Turn on live scoring'}</button>
+          <a class="btn gold" href="#score-${esc(ev.id)}">Enter scores</a>
+        </div>
+        ${ev.live && (ev.scoreKey || !store.supa) ? `<label for="scorelink" style="margin-top:10px">Scoring link for groups (only send it to players)</label>
+          <div class="share"><input id="scorelink" readonly value="${esc(scoreUrl(ev.id, ev.scoreKey))}"><button class="btn pri" id="copyscore" data-label="Copy scoring link">Copy scoring link</button></div>` : ''}
+      </div>` : ''}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
         <button class="btn" id="toggle">${ev.status === 'closed' ? 'Reopen sign-ups' : 'Close sign-ups'}</button>
         <a class="btn" href="#edit-${esc(ev.id)}">Edit details</a>
@@ -542,6 +626,7 @@ function renderEvent() {
       <div class="facts">${ev.fee ? `<div><b>Entry and stakes</b><span>${esc(ev.fee)}</span></div>` : ''}${ev.deadline ? `<div><b>Sign-ups close</b><span>${esc(fmtDay(ev.deadline))}</span></div>` : ''}${ev.time ? `<div><b>First tee</b><span>${esc(fmtTime(ev.time))}</span></div>` : ''}</div>
       ${(ev.games || []).includes('cockfight') ? pointsView(ev) : ''}
       ${ev.notes ? `<p class="notes">${esc(ev.notes)}</p>` : ''}</section>
+    ${isCF(ev) ? leaderboard(ev, inList, own) : ''}
     ${own ? '' : teamsView(ev, inList)}
     <section class="card">${formHtml}</section>
     <section class="card"><h2>Who's playing</h2>${inList.length ? `<ol class="plist">${inList.map(row).join('')}</ol>` : '<div class="empty">Nobody yet. Be the first.</div>'}
@@ -579,6 +664,8 @@ function bindEvent(ev) {
     }
   });
   document.querySelectorAll('[data-tee]').forEach(sel => sel.onchange = () => { if (sel.value) store.updatePlayer(ev.id, sel.dataset.tee, { tee: sel.value }).catch(() => { sel.value = ''; }); });
+  const lt = $('livetog'); if (lt) lt.onclick = () => { lt.disabled = true; store.patchEvent(ev.id, { live: !ev.live }).catch(() => { lt.disabled = false; }); };
+  const cs = $('copyscore'); if (cs) cs.onclick = () => copy(scoreUrl(ev.id, ev.scoreKey), cs);
   const t = $('toggle'); if (t) t.onclick = () => store.patchEvent(ev.id, { status: ev.status === 'closed' ? 'open' : 'closed' }).catch(() => {});
   const cl = $('copylist'); if (cl) cl.onclick = () => {
     const ps = cur.players, max = +ev.max || 0;
@@ -599,11 +686,167 @@ document.addEventListener('click', e => {
   if (r && cur.id) store.removePlayer(cur.id, r.dataset.rm).catch(() => {});
 });
 
+/* ---------- Cock Fight: leaderboard and scoring ---------- */
+const fmtDiff = d => (d == null ? '–' : d === 0 ? 'E' : (d > 0 ? '+' : '−') + Math.abs(d));
+const diffCls = d => (d > 0 ? 'up' : d < 0 ? 'down' : '');
+const thruText = n => (n >= 18 ? 'F' : n ? String(n) : '–');
+function positions(rows) {   // "T2" for ties
+  return rows.map((r, i) => { const same = rows.filter(x => x.diff === r.diff && x.thru !== 0).length > 1; const first = rows.findIndex(x => x.diff === r.diff); return r.diff == null || r.thru === 0 ? '' : (same ? 'T' : '') + (first + 1); });
+}
+function standingsFor(ev, field) {
+  const st = savedTeams(ev);
+  const teams = st ? { list: cleanList(st.list, field).filter(t => t.length), mode: st.mode, count: st.size > 2 ? st.count : 1 } : null;
+  return CF.standings(setupOf(ev), field.map(p => ({ id: p.id, name: p.name, ch: p.ch, strokes: p.strokes })), teams);
+}
+const anyScores = field => field.some(p => (p.strokes || []).some(v => v));
+function leaderboard(ev, field, own) {
+  const g = gamesOf(ev), can = store.supa ? ev.canScore : own || ev.live, scored = anyScores(field);
+  const enter = can ? `<a class="btn gold sm" href="#score-${esc(ev.id)}">Enter scores</a>` : '';
+  if (!scored) return ev.live || own ? `<section class="card full"><div class="lbhead"><h2>Leaderboard</h2>${enter}</div><div class="empty">No scores yet.${ev.live ? ' They show up here as groups enter them.' : ''}</div></section>` : '';
+  const S = standingsFor(ev, field), nm = id => esc(S.byId[id].name);
+  const st = savedTeams(ev);
+  let html = '';
+  if (g.team && S.team.length) {
+    const pos = positions(S.team), fmtTxt = st && st.mode === 'best' ? `Better ball, best ${st.size > 2 ? st.count : 1} of ${st.size}` : 'Combined';
+    html += `<h3 class="lbh">Teams <small>${esc(fmtTxt)}</small></h3><div class="lbwrap"><table class="lb"><thead><tr><th>Pos</th><th>Team</th><th>Thru</th><th>Pts</th><th>Quota</th><th>+/−</th></tr></thead><tbody>
+      ${S.team.map((t, i) => `<tr><td>${pos[i]}</td><td><b>Team ${t.n}</b><span class="lbsub">${t.ids.map(nm).join(', ')}</span></td><td>${thruText(t.thru)}</td><td>${t.thru ? t.total ?? '–' : '–'}</td><td>${t.quota ?? '–'}</td><td class="df ${t.thru ? diffCls(t.diff) : ''}">${t.thru ? fmtDiff(t.diff) : '–'}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  if (g.individual && S.individual.length) {
+    const pos = positions(S.individual);
+    html += `<h3 class="lbh">Individual</h3><div class="lbwrap"><table class="lb"><thead><tr><th>Pos</th><th>Player</th><th>Thru</th><th>Pts</th><th>Quota</th><th>+/−</th></tr></thead><tbody>
+      ${S.individual.map((p, i) => `<tr><td>${pos[i]}</td><td><b>${esc(p.name)}</b></td><td>${thruText(p.thru)}</td><td>${p.total}</td><td>${p.quota}</td><td class="df ${diffCls(p.diff)}">${fmtDiff(p.diff)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  if (g.skins.on) {
+    const won = S.skins.holes.filter(h => h.winner), counts = Object.entries(S.skins.won).sort((a, b) => b[1] - a[1]);
+    html += `<h3 class="lbh">Skins <small>${S.skins.net ? 'Net' : 'Gross'}${g.skins.carry ? ', ties carry over' : ''}</small></h3>
+      ${won.length ? `<div class="ptschips">${counts.map(([id, n]) => `<span class="ptchip">${nm(id)} <strong>${n}</strong></span>`).join('')}</div>
+      <p class="note">${won.map(h => `Hole ${h.hole}: ${nm(h.winner)}${h.value > 1 ? ` (${h.value} skins)` : ''}`).join(' · ')}</p>` : '<p class="note" style="margin-top:0">No skins won yet.</p>'}
+      ${S.skins.carry ? `<p class="note">${S.skins.carry} skin${S.skins.carry === 1 ? '' : 's'} carrying over.</p>` : ''}
+      <p class="note">Skins count the scores entered so far, so they can change until every group finishes.</p>`;
+  }
+  if (!S.hasPar) html += `<p class="err" style="margin-top:12px">Points can't be counted until the organizer enters the par for each hole.</p>`;
+  return `<section class="card full"><div class="lbhead"><h2>Leaderboard</h2>${enter}</div>
+    ${html || '<p class="note">Scores are in. Turn on team or individual quota or skins in the event settings to see standings.</p>'}
+    <p class="note">+/− is points minus quota. During the round it counts quota only for the holes played (quota ÷ 18 per hole).</p></section>`;
+}
+
+// Scoring page state: which players, which hole, and hole-by-hole or full card.
+let sc = { id: null, group: '', hole: 1, mode: '', pick: [] };
+const SG = 'cf.score.group';
+function scoreGroups(ev, field) {
+  const st = savedTeams(ev), out = [];
+  if (st) cleanList(st.list, field).forEach((t, i) => { if (t.length) out.push({ id: 't' + i, name: 'Team ' + (i + 1), ids: t }); });
+  return out;
+}
+function renderScore() {
+  const ev = cur.ev;
+  if (!ev) return renderEvent();
+  const own = store.supa ? !!ev.isOwner : organizer;
+  const can = store.supa ? ev.canScore : own || ev.live;
+  const field = withQuota(ev, max0(ev, cur.players));
+  setHero(`<div class="txt"><h1>Scores</h1><p>${esc(ev.name)} · <a href="#e-${esc(ev.id)}" style="color:#fff">Back to the event</a></p></div>`);
+  const wrap = h => { $('view').innerHTML = `<div class="wrap">${h}</div>`; };
+  if (!isCF(ev)) return wrap('<section class="card"><p>Scoring is for Cock Fight events.</p></section>');
+  if (!can) return wrap(`<section class="card"><h2>${ev.live ? 'Use your scoring link' : 'Live scoring is off'}</h2><p>${ev.live ? 'Open the scoring link your organizer sent to your group to enter scores.' : 'The organizer turns on live scoring when play starts. You can follow the leaderboard on the event page.'}</p><a class="btn" href="#e-${esc(ev.id)}">See the leaderboard</a></section>`);
+  if (!field.length) return wrap('<section class="card"><p>Nobody has signed up yet.</p></section>');
+
+  if (sc.id !== ev.id) {
+    let saved = {}; try { saved = JSON.parse(localStorage.getItem(SG) || '{}')[ev.id] || {}; } catch (e) {}
+    sc = { id: ev.id, group: saved.group || '', hole: saved.hole || 1, mode: own ? 'card' : 'hole', pick: saved.pick || [] };
+  }
+  const groups = scoreGroups(ev, field);
+  if (!sc.group || (sc.group[0] === 't' && !groups.some(g => g.id === sc.group))) sc.group = own ? 'all' : groups.length ? groups[0].id : 'pick';
+  const remember = () => { try { const all = JSON.parse(localStorage.getItem(SG) || '{}'); all[ev.id] = { group: sc.group, hole: sc.hole, pick: sc.pick }; localStorage.setItem(SG, JSON.stringify(all)); } catch (e) {} };
+  const grp = groups.find(g => g.id === sc.group);
+  const ids = sc.group === 'all' ? field.map(p => p.id) : grp ? grp.ids : sc.pick.filter(id => field.some(p => p.id === id));
+  const byId = Object.fromEntries(field.map(p => [p.id, p]));
+  const ps = ids.map(id => byId[id]).filter(Boolean);
+  const S = standingsFor(ev, field), setup = setupOf(ev), par = setup.par, si = setup.si;
+  const mode = sc.mode;
+
+  const picker = `<div class="tctl">
+      <div style="width:auto;min-width:220px"><label for="sc-group">Scoring for</label><select id="sc-group">
+        ${groups.map(g => `<option value="${g.id}"${sc.group === g.id ? ' selected' : ''}>${esc(g.name)}: ${g.ids.map(id => esc(byId[id].name)).join(', ')}</option>`).join('')}
+        <option value="pick"${sc.group === 'pick' ? ' selected' : ''}>Pick players…</option>
+        <option value="all"${sc.group === 'all' ? ' selected' : ''}>Everyone (${field.length})</option>
+      </select></div>
+      <div class="seg" role="group" aria-label="View"><button class="btn sm ${mode === 'hole' ? 'pri' : ''}" data-mode="hole" aria-pressed="${mode === 'hole'}">Hole by hole</button><button class="btn sm ${mode === 'card' ? 'pri' : ''}" data-mode="card" aria-pressed="${mode === 'card'}">Full card</button></div>
+    </div>
+    ${sc.group === 'pick' ? `<div class="pickgrid">${field.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => `<label class="tchk"><input type="checkbox" data-pick="${esc(p.id)}"${sc.pick.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>` : ''}
+    ${S.hasPar ? '' : `<p class="err" style="margin-top:12px">The par for each hole isn't set yet, so points can't be counted. Scores you enter are still saved.${own ? ` <a href="#edit-${esc(ev.id)}">Enter the pars</a>` : ''}</p>`}
+    <p class="err" id="sc-err" role="alert"></p>`;
+
+  let body = '';
+  if (!ps.length) body = '<p class="note">Pick the players you’re scoring for.</p>';
+  else if (mode === 'hole') {
+    const h = sc.hole - 1, hp = par[h];
+    const done = n => ps.every(p => p.strokes && p.strokes[n]);
+    body = `<div class="holestrip" role="group" aria-label="Holes">${[...Array(18)].map((_, n) => `<button class="hb${n === h ? ' on' : ''}${done(n) ? ' done' : ''}" data-hole="${n + 1}" aria-label="Hole ${n + 1}${done(n) ? ', scored' : ''}"${n === h ? ' aria-current="true"' : ''}>${n + 1}</button>`).join('')}</div>
+      <div class="holehead"><h2>Hole ${h + 1}</h2><span>${hp ? 'Par ' + hp : 'Par not set'}${si.length ? ' · SI ' + si[h] : ''}</span></div>
+      <ol class="srows">${ps.map(p => {
+        const v = p.strokes && p.strokes[h], r = S.byId[p.id], res = v && hp ? CF.result(v, hp) : null;
+        const resName = res ? CF.RESULTS.find(x => x[0] === res)[1] : '';
+        return `<li><div class="sname"><b>${esc(p.name)}</b><span class="lbsub">${r.quota != null ? `Quota ${r.quota} · ${r.total} pts · <span class="df ${diffCls(r.diff)}">${fmtDiff(r.diff)}</span>` : 'No quota (needs handicap and tees)'}</span></div>
+          <div class="step"><button class="btn" data-st="${esc(p.id)}" data-d="-1" aria-label="${esc(p.name)} one less">−</button><output aria-live="polite">${v || '–'}</output><button class="btn" data-st="${esc(p.id)}" data-d="1" aria-label="${esc(p.name)} one more">+</button></div>
+          <span class="res">${res ? `${esc(resName)} · <b>${r.hp[h]} pt${r.hp[h] === 1 ? '' : 's'}</b>` : ''}</span>
+          ${v ? `<button class="linkbtn clr" data-clr="${esc(p.id)}" aria-label="Clear ${esc(p.name)}'s score">Clear</button>` : '<span></span>'}</li>`;
+      }).join('')}</ol>
+      <div class="btnrow"><button class="btn" data-hole="${Math.max(1, sc.hole - 1)}"${sc.hole === 1 ? ' disabled' : ''}>Previous hole</button><button class="btn pri" data-hole="${Math.min(18, sc.hole + 1)}"${sc.hole === 18 ? ' disabled' : ''}>Next hole</button></div>`;
+  } else {
+    const head = `<tr><th class="sticky">Player</th>${[...Array(18)].map((_, n) => `<th>${n + 1}</th>`).join('')}<th>Pts</th><th>Quota</th><th>+/−</th></tr>
+      <tr class="parrow"><th class="sticky">Par</th>${[...Array(18)].map((_, n) => `<td>${par[n] || ''}</td>`).join('')}<td></td><td></td><td></td></tr>`;
+    body = `<div class="cardwrap"><table class="scard"><thead>${head}</thead><tbody>${ps.map(p => {
+      const r = S.byId[p.id];
+      return `<tr><th class="sticky">${esc(p.name)}</th>${[...Array(18)].map((_, n) => { const v = p.strokes && p.strokes[n]; const res = v && par[n] ? CF.result(v, par[n]) : ''; return `<td class="${res}"><input type="number" min="1" max="20" inputmode="numeric" id="c-${esc(p.id)}-${n}" data-cell="${esc(p.id)}" data-h="${n + 1}" aria-label="${esc(p.name)}, hole ${n + 1}" value="${v || ''}"></td>`; }).join('')}
+        <td><b>${r.thru ? r.total : '–'}</b></td><td>${r.quota ?? '–'}</td><td class="df ${diffCls(r.diff)}">${r.thru ? fmtDiff(r.diff) : '–'}</td></tr>`;
+    }).join('')}</tbody></table></div>
+    <p class="note">Type a score and press Tab or Enter to save it. Clear a box to remove a score.</p>`;
+  }
+
+  // keep what someone is typing in the full card when fresh scores arrive
+  const a = document.activeElement, keep = a && a.dataset && a.dataset.cell ? { id: a.id, value: a.value } : null;
+  wrap(`<section class="card">${picker}${body}</section>`);
+  if (keep && $(keep.id)) { const el = $(keep.id); el.value = keep.value; el.focus(); }
+
+  const save = async (pid, hole, v) => {
+    const p = byId[pid]; const card = (p.strokes || emptyCard()).slice(); card[hole - 1] = v;
+    const live = cur.players.find(x => x.id === pid); if (live) live.strokes = card;   // show it right away
+    try { await store.setScore(ev.id, pid, hole, v, card); }
+    catch (e) {
+      const m = e && e.code === 'not_allowed' ? 'Live scoring was turned off, so scores are locked. Ask the organizer.' : 'Couldn’t save that score. Check your connection and try again.';
+      if ($('sc-err')) $('sc-err').textContent = m;
+    }
+  };
+  $('sc-group').onchange = e => { sc.group = e.target.value; remember(); renderScore(); };
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { sc.mode = b.dataset.mode; renderScore(); });
+  document.querySelectorAll('[data-pick]').forEach(c => c.onchange = () => { sc.pick = [...document.querySelectorAll('[data-pick]:checked')].map(x => x.dataset.pick); remember(); renderScore(); });
+  document.querySelectorAll('[data-hole]').forEach(b => b.onclick = () => { sc.hole = +b.dataset.hole; remember(); renderScore(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-st]').forEach(b => b.onclick = () => {
+    const p = byId[b.dataset.st], h = sc.hole, cur0 = p.strokes && p.strokes[h - 1];
+    let v = cur0 ? cur0 + Number(b.dataset.d) : (Number(par[h - 1]) || 4) + (Number(b.dataset.d) < 0 ? -1 : 0);
+    v = Math.max(1, Math.min(20, v));
+    save(p.id, h, v); renderScore();
+  });
+  document.querySelectorAll('[data-clr]').forEach(b => b.onclick = () => { save(b.dataset.clr, sc.hole, null); renderScore(); });
+  // the change event fires while focus is leaving the box, so save and redraw just after it
+  document.querySelectorAll('[data-cell]').forEach(inp => inp.onchange = () => setTimeout(() => {
+    if (!inp.isConnected) return;
+    const raw = inp.value.trim(), v = raw === '' ? null : Math.round(Number(raw));
+    if (v != null && !(v >= 1 && v <= 20)) { $('sc-err').textContent = 'Scores must be between 1 and 20.'; inp.value = ''; return; }
+    $('sc-err').textContent = '';
+    const p = byId[inp.dataset.cell]; if ((p.strokes && p.strokes[inp.dataset.h - 1]) === v) return;
+    save(inp.dataset.cell, +inp.dataset.h, v);
+    renderScore();
+  }, 0));
+}
+const max0 = (ev, ps) => { const m = +ev.max || 0; return m ? ps.slice(0, m) : ps; };
+
 /* ---------- routing ---------- */
 function route() {
   const h = location.hash.slice(1);
   if (h.startsWith('e-')) return { v: 'event', id: h.slice(2) };
   if (h.startsWith('edit-')) return { v: 'edit', id: h.slice(5) };
+  if (h.startsWith('score-')) return { v: 'score', id: h.slice(6).split('.')[0], key: h.slice(6).split('.')[1] || '' };
   if (h === 'new') return { v: 'new' };
   return { v: 'list' };
 }
@@ -611,7 +854,8 @@ function show() {
   if (!store) return;
   const r = route();
   $('newbtn').hidden = !organizer || r.v === 'new';
-  if (r.v === 'event') openEvent(r.id);
+  if (r.v === 'score' && r.key) { rememberScoreKey(r.id, r.key); history.replaceState(null, '', location.pathname + location.search + '#score-' + r.id); if (cur.id === r.id) { cur.id = null; } }
+  if (r.v === 'event' || r.v === 'score') openEvent(r.id);
   else if (r.v === 'new') renderForm();
   else if (r.v === 'edit') renderForm(r.id);
   else renderList();

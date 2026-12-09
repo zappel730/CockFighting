@@ -7,7 +7,9 @@
 --     and later remove their own sign-up (using a private token kept on their device).
 --   * Nobody can list other people's events: there is no public read access to the tables.
 --   * A signed-in organizer creates events and reads, edits, closes or deletes only their own,
---     and can remove anyone from their own events.
+--     and can remove anyone from their own events or change their tees and handicap.
+--   * Scores: anyone with the event link can see them. The organizer can always enter them; anyone else
+--     only while the organizer has live scoring on, and only with the scoring link (it carries a private key).
 
 -- ---------- tables ----------
 create table if not exists public.events (
@@ -58,6 +60,20 @@ alter table public.signups add column if not exists tee text;
 alter table public.signups drop constraint if exists signups_tee_check;
 alter table public.signups add constraint signups_tee_check check (char_length(tee) <= 40);
 
+-- Added later: live scoring. Scores are one row per player with 18 holes. Nobody reads or writes this table
+-- directly: scores are read with get_event and entered with set_score.
+alter table public.events add column if not exists live_scoring boolean not null default false;
+alter table public.events add column if not exists score_key uuid not null default gen_random_uuid();
+create table if not exists public.scores (
+  signup_id   uuid primary key references public.signups (id) on delete cascade,
+  event_id    uuid not null references public.events (id) on delete cascade,
+  strokes     smallint[] not null default array_fill(null::smallint, array[18]) check (array_length(strokes, 1) = 18),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists scores_event_idx on public.scores (event_id);
+alter table public.scores enable row level security;
+revoke all on public.scores from anon, authenticated;
+
 -- ---------- table access: organizers only, through row level security ----------
 alter table public.events  enable row level security;
 alter table public.signups enable row level security;
@@ -89,8 +105,11 @@ create policy "organizers edit sign-ups to own events" on public.signups for upd
 
 -- ---------- public actions: work for anyone who has the event's id ----------
 
--- The event and its player list, as one JSON object, or null if there is no such event.
-create or replace function public.get_event(p_event uuid)
+-- The event, its player list and scores, as one JSON object, or null if there is no such event.
+-- can_score says whether the caller may enter scores: the organizer always, anyone else only while live
+-- scoring is on and with the event's scoring key (from the scoring link). Only the organizer gets the key.
+drop function if exists public.get_event(uuid);
+create or replace function public.get_event(p_event uuid, p_key uuid default null)
 returns jsonb
 language sql stable security definer set search_path = ''
 as $$
@@ -99,6 +118,10 @@ as $$
     'course', e.course, 'max_players', e.max_players, 'signup_deadline', e.signup_deadline,
     'games', to_jsonb(e.games), 'fee', e.fee, 'notes', e.notes, 'status', e.status, 'teams', e.teams, 'scoring', e.scoring,
     'is_owner', coalesce(e.owner_id = auth.uid(), false),
+    'live_scoring', e.live_scoring,
+    'can_score', coalesce(e.owner_id = auth.uid(), false) or (e.live_scoring and p_key is not null and p_key = e.score_key),
+    'score_key', case when e.owner_id = auth.uid() then e.score_key end,
+    'scores', coalesce((select jsonb_object_agg(sc.signup_id, to_jsonb(sc.strokes)) from public.scores sc where sc.event_id = e.id), '{}'::jsonb),
     'signups', coalesce((
       select jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'handicap', s.handicap, 'note', s.note, 'tee', s.tee, 'created_at', s.created_at)
                        order by s.created_at, s.id)
@@ -156,9 +179,35 @@ begin
 end;
 $$;
 
-revoke all on function public.get_event(uuid) from public;
+-- Enter (or clear, with null) one player's score on one hole.
+create or replace function public.set_score(p_event uuid, p_signup uuid, p_hole int, p_strokes int, p_key uuid default null)
+returns boolean
+language plpgsql volatile security definer set search_path = ''
+as $$
+declare
+  e public.events;
+begin
+  select * into e from public.events where id = p_event;
+  if not found then raise exception 'event_not_found' using errcode = 'P0002'; end if;
+  if not (coalesce(e.owner_id = auth.uid(), false) or (e.live_scoring and p_key is not null and p_key = e.score_key)) then
+    raise exception 'not_allowed' using errcode = '42501';
+  end if;
+  if p_hole is null or p_hole not between 1 and 18 then raise exception 'bad_hole' using errcode = 'P0001'; end if;
+  if p_strokes is not null and p_strokes not between 1 and 20 then raise exception 'bad_score' using errcode = 'P0001'; end if;
+  if not exists (select 1 from public.signups where id = p_signup and event_id = p_event) then
+    raise exception 'player_not_found' using errcode = 'P0002';
+  end if;
+  insert into public.scores (signup_id, event_id) values (p_signup, p_event) on conflict (signup_id) do nothing;
+  update public.scores set strokes[p_hole] = p_strokes, updated_at = now() where signup_id = p_signup;
+  return true;
+end;
+$$;
+
+revoke all on function public.get_event(uuid, uuid) from public;
+revoke all on function public.set_score(uuid, uuid, int, int, uuid) from public;
 revoke all on function public.join_event(uuid, text, numeric, text, text) from public;
 revoke all on function public.leave_event(uuid, uuid) from public;
-grant execute on function public.get_event(uuid) to anon, authenticated;
+grant execute on function public.get_event(uuid, uuid) to anon, authenticated;
+grant execute on function public.set_score(uuid, uuid, int, int, uuid) to anon, authenticated;
 grant execute on function public.join_event(uuid, text, numeric, text, text) to anon, authenticated;
 grant execute on function public.leave_event(uuid, uuid) to anon, authenticated;
