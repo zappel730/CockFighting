@@ -146,7 +146,8 @@
       const hp = strokes.map((s, h) => (s && hasPar ? points(s, Number(par[h]), pts) : null));
       const thru = hp.filter(v => v != null).length;
       const total = hp.reduce((a, v) => a + (v || 0), 0);
-      return { id: p.id, name: p.name, ph, quota, strokes, hp, thru, total, diff: quota == null ? null : round1(total - quota * thru / HOLES) };
+      const hd = hp.map(v => (v == null || quota == null ? null : v - quota / HOLES));   // +/- on each hole
+      return { id: p.id, name: p.name, ph, quota, strokes, hp, hd, thru, total, done: thru === HOLES, diff: quota == null ? null : round1(total - quota * thru / HOLES) };
     });
     const byId = Object.fromEntries(P.map(p => [p.id, p]));
     const individual = P.filter(p => p.quota != null && p.thru).sort((a, b) => b.diff - a.diff || b.thru - a.thru || a.name.localeCompare(b.name));
@@ -158,19 +159,22 @@
         const count = teams.mode === 'best' ? Math.max(1, Math.min(Number(teams.count) || 1, m.length)) : m.length;
         const ok = m.length && m.every(p => p.quota != null);
         let diff = null, total = null;
+        const hd = Array(HOLES).fill(null);
         if (ok && count >= m.length) {
+          for (let h = 0; h < HOLES; h++) m.forEach(p => { if (p.hd[h] != null) hd[h] = (hd[h] || 0) + p.hd[h]; });
           diff = round1(m.reduce((a, p) => a + p.diff, 0));
           total = m.reduce((a, p) => a + p.total, 0);
         } else if (ok) {
           let d = 0, t = 0;
           for (let h = 0; h < HOLES; h++) {
             const v = m.filter(p => p.hp[h] != null).map(p => ({ adj: p.hp[h] - p.quota / HOLES, raw: p.hp[h] })).sort((a, b) => b.adj - a.adj).slice(0, count);
-            v.forEach(x => { d += x.adj; t += x.raw; });
+            v.forEach(x => { d += x.adj; t += x.raw; hd[h] = (hd[h] || 0) + x.adj; });
           }
           diff = round1(d); total = t;
         }
         const thru = Math.max(0, ...m.map(p => p.thru));
-        return { n: i + 1, ids: m.map(p => p.id), count, quota: ok ? m.reduce((a, p) => a + p.quota, 0) : null, total, diff, thru };
+        return { n: i + 1, ids: m.map(p => p.id), count, quota: ok ? m.reduce((a, p) => a + p.quota, 0) : null, total, diff, thru, hd,
+          ph: ok ? m.reduce((a, p) => a + p.ph, 0) : null, done: m.every(p => p.done) };
       }).filter(t => t.ids.length);
       team.sort((a, b) => (a.diff == null) - (b.diff == null) || (b.diff || 0) - (a.diff || 0) || a.n - b.n);
     }
@@ -181,6 +185,69 @@
       net: G.net.on ? skinsGame(P, si, true, G.net.carry, id => inSkins(setup, id, 'net')) : null
     };
     return { players: P, byId, individual, team, skins, hasPar };
+  }
+
+  // ---- tiebreakers ----
+  // setup.tiebreak: { method, then }. method: 'split' (tied players share the money), 'cards' (matching cards:
+  // +/- on holes 10-18, then 13-18, 16-18, then the 18th), 'hardest' (+/- hole by hole from stroke index 1 up),
+  // 'lowhc' / 'highhc' (lower or higher playing handicap wins; a team's is its players' total) or 'manual'
+  // (the organizer settles it, after a playoff or a coin flip). then: 'split' or 'manual', for ties the method can't break.
+  // Ties are only broken once everyone in them has finished (every round, for overall). For overall, cards are the final round's.
+  // setup.tieOrder: { 'individual|r1': [ids in the order the organizer put them], 'team|all': ['3', '1'] (team numbers) }.
+  const TIEBREAKS = { split: 'Split the money', cards: 'Matching cards (back 9, 6, 3, last hole)', hardest: 'Matching cards, hardest holes first', lowhc: 'Lower handicap wins', highhc: 'Higher handicap wins', manual: 'Organizer decides (playoff or coin flip)' };
+  const TB_SHORT = { cards: 'matching cards', hardest: 'hardest holes', lowhc: 'lower handicap', highhc: 'higher handicap', manual: 'organizer’s call' };
+  function tiebreakOf(setup) {
+    const t = (setup && setup.tiebreak) || {};
+    const method = TIEBREAKS[t.method] ? t.method : 'split';
+    const then = method === 'split' || method === 'manual' ? 'split' : t.then === 'manual' ? 'manual' : 'split';
+    return { method, then };
+  }
+  const usesManual = setup => { const t = tiebreakOf(setup); return t.method === 'manual' || t.then === 'manual'; };
+  const r2 = x => Math.round(x * 100) / 100;
+  const sumH = (hd, from) => r2(hd.slice(from).reduce((a, v) => a + (v || 0), 0));
+  // A list of numbers for each row; higher wins, compared left to right.
+  function tbKey(step, row, setup, order) {
+    const hd = row.hd || [];
+    if (step === 'cards') return [sumH(hd, 9), sumH(hd, 12), sumH(hd, 15), sumH(hd, 17)];
+    if (step === 'hardest') {
+      const si = (setup && setup.si) || [];
+      if (si.length !== HOLES) return [];
+      return Array.from({ length: HOLES }, (_, k) => si.indexOf(k + 1)).map(h => (h < 0 ? 0 : r2(hd[h] || 0)));
+    }
+    if (step === 'lowhc') return row.ph == null ? [] : [-row.ph];
+    if (step === 'highhc') return row.ph == null ? [] : [row.ph];
+    if (step === 'manual') { const i = order.indexOf(rowKey(row)); return [i < 0 ? -Infinity : -i]; }
+    return [];
+  }
+  const rowKey = row => (row.id != null ? String(row.id) : String(row.n));
+  const cmpKeys = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const x = a[i] ?? 0, y = b[i] ?? 0; if (x !== y) return y - x; } return 0; };
+  // Splits one tied group into ordered groups, using each step in turn on whatever is still tied.
+  function breakGroup(group, steps, setup, order) {
+    if (group.length < 2 || !steps.length) return [group];
+    const [step, ...rest] = steps;
+    const keyed = group.map(row => ({ row, k: tbKey(step, row, setup, order) })).sort((a, b) => cmpKeys(a.k, b.k));
+    const parts = [];
+    keyed.forEach((x, i) => { if (i && !cmpKeys(keyed[i - 1].k, x.k)) parts[parts.length - 1].push(x.row); else parts.push([x.row]); });
+    if (parts.length > 1) group.forEach(row => { row.tb = TB_SHORT[step]; });
+    return parts.flatMap(p => breakGroup(p, rest, setup, order));
+  }
+  // Puts a ranked list (best first) into its final order and gives every row pos (its place) and tie (shares it).
+  function rankRows(rows, setup, key) {
+    const t = tiebreakOf(setup), steps = [t.method, t.then].filter(x => x !== 'split');
+    const order = ((setup && setup.tieOrder) || {})[key] || [];
+    const live = rows.filter(r => r.thru && r.diff != null), rest = rows.filter(r => !(r.thru && r.diff != null));
+    const out = [];
+    let i = 0;
+    while (i < live.length) {
+      let j = i; while (j < live.length && live[j].diff === live[i].diff) j++;
+      const group = live.slice(i, j);
+      const parts = group.length > 1 && group.every(r => r.done) ? breakGroup(group, steps, setup, order.map(String)) : [group];
+      parts.forEach(p => { const pos = out.length + 1; p.forEach(r => { r.pos = pos; r.tie = p.length > 1; out.push(r); }); });
+      i = j;
+    }
+    rest.forEach(r => { r.pos = null; r.tie = false; out.push(r); });
+    rows.splice(0, rows.length, ...out);
+    return rows;
   }
 
   // ---- several rounds ----
@@ -196,14 +263,19 @@
       const rs = rounds.map(x => x.byId[p.id]), q = rs[0].quota, thru = rs.reduce((a, x) => a + x.thru, 0);
       if (q == null || !thru) return null;
       const played = rs.filter(x => x.thru).length;
-      return { id: p.id, name: p.name, quota: q * played, total: rs.reduce((a, x) => a + x.total, 0), thru, rounds: played, diff: round1(rs.reduce((a, x) => a + (x.thru ? x.diff : 0), 0)) };
+      const last = rs.filter(x => x.thru).pop();
+      return { id: p.id, name: p.name, quota: q * played, total: rs.reduce((a, x) => a + x.total, 0), thru, rounds: played, diff: round1(rs.reduce((a, x) => a + (x.thru ? x.diff : 0), 0)),
+        hd: last.hd, ph: rs[0].ph, done: rs.every(x => x.done) };
     }).filter(Boolean).sort((a, b) => b.diff - a.diff || b.thru - a.thru || a.name.localeCompare(b.name));
     const team = rounds[0].team.map(t0 => {
       const ts = rounds.map(x => x.team.find(t => t.n === t0.n)).filter(t => t && t.thru);
       if (!ts.length || ts.some(t => t.diff == null)) return { n: t0.n, ids: t0.ids, count: t0.count, quota: null, total: null, diff: null, thru: 0 };
       return { n: t0.n, ids: t0.ids, count: t0.count, quota: t0.quota == null ? null : t0.quota * ts.length, total: ts.reduce((a, t) => a + t.total, 0),
-        diff: round1(ts.reduce((a, t) => a + t.diff, 0)), thru: ts.reduce((a, t) => a + t.thru, 0), rounds: ts.length };
+        diff: round1(ts.reduce((a, t) => a + t.diff, 0)), thru: ts.reduce((a, t) => a + t.thru, 0), rounds: ts.length,
+        hd: ts[ts.length - 1].hd, ph: t0.ph, done: rounds.every(x => (x.team.find(t => t.n === t0.n) || {}).done) };
     }).sort((a, b) => (a.diff == null) - (b.diff == null) || (b.diff || 0) - (a.diff || 0) || a.n - b.n);
+    rounds.forEach((x, i) => { rankRows(x.individual, setup, 'individual|r' + (i + 1)); rankRows(x.team, setup, 'team|r' + (i + 1)); });
+    rankRows(individual, setup, 'individual|all'); rankRows(team, setup, 'team|all');
     return { R, rounds, overall: { individual, team } };
   }
 
@@ -226,7 +298,7 @@
       .filter(l => l.scope === 'all' ? results.R > 1 : Number(String(l.scope).slice(1)) <= results.R);
     const amountOf = l => money2(l.unit === '%' ? pots[potOf(l.game)] * num(l.value) / 100 : num(l.value));
     const won = {}, add = (id, a) => { won[id] = money2((won[id] || 0) + a); };
-    const groups = [], allocated = { main: 0, gross: 0, net: 0 };
+    const groups = [], allocated = { main: 0, gross: 0, net: 0 }, unsettled = [], manual = usesManual(setup);
     let unclaimed = 0;
     const scopeName = sc => (sc === 'all' ? 'Overall' : 'Round ' + String(sc).slice(1));
     const keys = [...new Set(lines.map(l => l.game + '|' + l.scope))];
@@ -250,12 +322,13 @@
       const ranked = (game === 'team' ? src.team : src.individual).filter(x => x.thru && x.diff != null);
       let i = 0;
       while (i < ranked.length) {
-        let j = i; while (j < ranked.length && ranked[j].diff === ranked[i].diff) j++;
+        let j = i; while (j < ranked.length && (ranked[j].pos != null ? ranked[j].pos === ranked[i].pos : ranked[j].diff === ranked[i].diff)) j++;
         let pool = 0; for (let k = i; k < j; k++) pool += byPlace[k + 1] || 0;
+        if (pool && j - i > 1 && manual && ranked.slice(i, j).every(x => x.done)) unsettled.push({ key: game + '|' + scope, label, place: i + 1, ids: ranked.slice(i, j).map(rowKey), members: ranked.slice(i, j).map(x => (game === 'team' ? x.ids : [x.id])), amount: money2(pool) });
         if (pool) for (let k = i; k < j; k++) {
           const share = money2(pool / (j - i)), ids = game === 'team' ? ranked[k].ids : [ranked[k].id];
           ids.forEach(id => add(id, share / ids.length));
-          rows.push({ place: (j - i > 1 ? 'T' : '') + (i + 1), ids, team: game === 'team' ? ranked[k].n : null, diff: ranked[k].diff, amount: share });
+          rows.push({ place: (j - i > 1 ? 'T' : '') + (i + 1), ids, team: game === 'team' ? ranked[k].n : null, diff: ranked[k].diff, amount: share, tb: j - i > 1 ? null : ranked[k].tb || null });
         }
         i = j;
       }
@@ -266,11 +339,12 @@
     const byPlayer = {};
     players.forEach(p => { const paidIn = money2(buy + (inG(p.id) ? gb : 0) + (inN(p.id) ? nb : 0)); byPlayer[p.id] = { paid: paidIn, won: won[p.id] || 0, net: money2((won[p.id] || 0) - paidIn) }; });
     const potUse = Object.keys(pots).map(k => ({ pot: k, size: pots[k], allocated: allocated[k] })).filter(x => x.size || x.allocated);
-    return { pots, groups, byPlayer, unclaimed, potUse };
+    return { pots, groups, byPlayer, unclaimed, potUse, unsettled };
   }
 
   const api = { RESULTS, DEFAULT_POINTS, DEFAULT_GAMES, QUOTA_BASE, HOLES, MIN, MAX, MAX_ROUNDS, TEE_LIMITS, GAME_NAMES, result, normalize, points, fmt, teeProblem, courseHandicap, quota,
-    playingHandicap, strokesOn, holesProblem, standings, round1, gamesNorm, skinsChoice, inSkins, cardsOf, roundsOf, eventResults, payouts, money2 };
+    playingHandicap, strokesOn, holesProblem, standings, round1, gamesNorm, skinsChoice, inSkins, cardsOf, roundsOf, eventResults, payouts, money2,
+    TIEBREAKS, tiebreakOf, usesManual, rankRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Cockfight = api;
 })(typeof window !== 'undefined' ? window : this);

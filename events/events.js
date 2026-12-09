@@ -271,7 +271,9 @@ const moneyOf = ev => (ev && ev.scoring && ev.scoring.money) || {};
 const allowOf = ev => { const a = ev && ev.scoring && ev.scoring.allowance; return a === 0 || a ? Number(a) : 100; };
 // Everything the scoring engine needs from the event.
 const setupOf = ev => ({ points: pointsOf(ev), allowance: allowOf(ev), par: (ev.scoring && ev.scoring.par) || [], si: (ev.scoring && ev.scoring.si) || [], games: gamesOf(ev),
-  rounds: roundsOf(ev), skinsIn: (ev.scoring && ev.scoring.skinsIn) || {}, money: moneyOf(ev) });
+  rounds: roundsOf(ev), skinsIn: (ev.scoring && ev.scoring.skinsIn) || {}, money: moneyOf(ev), tiebreak: tbOf(ev), tieOrder: (ev.scoring && ev.scoring.tieOrder) || {} });
+const tbOf = ev => CF.tiebreakOf(ev && ev.scoring);
+const tbText = ev => { const t = tbOf(ev); return CF.TIEBREAKS[t.method] + (t.then === 'manual' ? ', then the organizer decides' : t.method !== 'split' && t.method !== 'manual' ? ', then split the money' : ''); };
 const teesOf = ev => (ev && ev.scoring && Array.isArray(ev.scoring.tees) ? ev.scoring.tees.filter(t => !CF.teeProblem(t)) : []);
 const isCF = ev => (ev.games || []).includes('cockfight');
 // Adds each player's tees, course handicap and quota (when the event is a Cock Fight with tees set up).
@@ -346,6 +348,12 @@ function pointsForm(ev) {
     <div id="payrows">${(Array.isArray(moneyOf(ev).lines) ? moneyOf(ev).lines : []).map(l => payRow(l, roundsOf(ev))).join('')}</div>
     <button type="button" class="btn sm" id="payadd">Add a payout</button>
     <p class="note" id="paysum" style="margin:8px 0 0"></p>
+    <h3 class="ptsh" style="margin-top:18px">Tiebreakers</h3>
+    <div class="cols">
+      <div><label for="tb-method">When players or teams tie</label><select id="tb-method">${Object.entries(CF.TIEBREAKS).map(([k, n]) => `<option value="${k}"${tbOf(ev).method === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+      <div id="tb-thenw"><label for="tb-then">If they're still tied</label><select id="tb-then"><option value="split"${tbOf(ev).then === 'split' ? ' selected' : ''}>Split the money</option><option value="manual"${tbOf(ev).then === 'manual' ? ' selected' : ''}>Organizer decides</option></select></div>
+    </div>
+    <p class="note" id="tb-help" style="margin:6px 0 0"></p>
     <h3 class="ptsh" style="margin-top:18px">Points per hole</h3>
     <p class="note" style="margin:0 0 10px">Points each player earns for their score on a hole. Use minus numbers to take points away.</p>
     <div class="ptsgrid">${CF.RESULTS.map(([k, n]) => `<div><label for="p-${k}">${esc(n)}</label><input type="number" id="p-${k}" data-pt="${k}" step="0.5" min="${CF.MIN}" max="${CF.MAX}" inputmode="decimal" value="${pts[k]}"></div>`).join('')}</div>
@@ -378,7 +386,9 @@ function readSetup() {
   if (games.net.on && !si.length) return { msg: 'Net skins need the stroke index for each hole.', el: document.querySelector('[data-si="0"]') };
   const R = Number($('p-rounds').value) || 1;
   const mr = readMoney(games, R); if (mr.msg) return mr;
-  return { setup: { allowance: Math.round(allowance), par, si, games, rounds: R, money: mr.money } };
+  const tiebreak = CF.tiebreakOf({ tiebreak: { method: $('tb-method').value, then: $('tb-then').value } });
+  if (tiebreak.method === 'hardest' && !si.length) return { msg: 'The hardest-holes tiebreaker needs the stroke index for each hole.', el: document.querySelector('[data-si="0"]') };
+  return { setup: { allowance: Math.round(allowance), par, si, games, rounds: R, money: mr.money, tiebreak } };
 }
 function payWhen(sel, R) {
   return [...Array(R)].map((_, i) => `<option value="r${i + 1}"${sel === 'r' + (i + 1) ? ' selected' : ''}>${R > 1 ? 'Round ' + (i + 1) : 'The round'}</option>`).join('') + (R > 1 ? `<option value="all"${sel === 'all' ? ' selected' : ''}>Overall</option>` : '');
@@ -427,6 +437,7 @@ function readPoints() {
 }
 const pointsView = ev => `<div class="ptsview"><b>Cock Fight quota</b><p style="margin:0 0 10px;font-size:15px">Your quota is 36 minus your course handicap for the tees you play. Beat it with points.</p>
   ${teesOf(ev).length ? `<div class="ptschips" style="margin-bottom:12px">${teesOf(ev).map(t => `<span class="ptchip">${esc(t.name)} <strong>${esc(t.rating)} / ${esc(t.slope)}</strong> · par ${esc(t.par)}</span>`).join('')}</div>` : ''}
+  <p class="note" style="margin:0 0 10px">Ties: ${esc(tbText(ev))}.</p>
   <b>Points per hole</b><div class="ptschips">${CF.RESULTS.map(([k, n]) => { const v = pointsOf(ev)[k]; return `<span class="ptchip ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${esc(n)} <strong>${esc(CF.fmt(v))}</strong></span>`; }).join('')}</div></div>`;
 
 /* ---------- create / edit ---------- */
@@ -468,6 +479,16 @@ function renderForm(editId) {
   $('payrows').addEventListener('input', paySum);
   $('p-rounds').onchange = () => { const R = Number($('p-rounds').value) || 1; document.querySelectorAll('[data-pf=scope]').forEach(sel => { const v = sel.value; sel.innerHTML = payWhen(v === 'all' && R === 1 ? 'r1' : Number(v.slice(1)) > R ? 'r' + R : v, R); }); };
   paySum();
+  const TB_HELP = {
+    split: 'Tied players or teams share the money for the places they cover.',
+    cards: 'Compares +/− on holes 10–18, then 13–18, 16–18, then the 18th. For overall standings it uses the final round.',
+    hardest: 'Compares +/− hole by hole, starting with stroke index 1. For overall standings it uses the final round.',
+    lowhc: 'The lower playing handicap wins. For teams, the lower total.',
+    highhc: 'The higher playing handicap wins. For teams, the higher total.',
+    manual: 'After a playoff or a coin flip, you pick the winner on the event page. Until you do, the tied players split the money.'
+  };
+  const tbShow = () => { const m = $('tb-method').value; $('tb-thenw').hidden = m === 'split' || m === 'manual'; $('tb-help').textContent = TB_HELP[m] + ' Ties are only broken once everyone in them has finished. Skins don\u2019t use tiebreakers.'; };
+  $('tb-method').onchange = tbShow; tbShow();
   const parTotal = () => { const v = [...document.querySelectorAll('[data-par]')].map(i => Number(i.value) || 0); const t = v.reduce((x, y) => x + y, 0); $('partotal').textContent = t ? `Par: out ${v.slice(0, 9).reduce((x, y) => x + y, 0)}, in ${v.slice(9).reduce((x, y) => x + y, 0)}, total ${t}` : ''; };
   document.querySelectorAll('[data-par]').forEach(i => i.addEventListener('input', parTotal)); parTotal();
   $('teeadd').onclick = () => { $('teerows').insertAdjacentHTML('beforeend', teeRow()); $('teerows').lastElementChild.querySelector('input').focus(); };
@@ -777,6 +798,7 @@ const fmtDiff = d => (d == null ? '–' : d === 0 ? 'E' : (d > 0 ? '+' : '−') 
 const diffCls = d => (d > 0 ? 'up' : d < 0 ? 'down' : '');
 const thruText = n => (n >= 18 ? 'F' : n ? String(n) : '–');
 function positions(rows) {   // "T2" for ties
+  if (rows.some(r => 'pos' in r)) return rows.map(r => (r.pos == null ? '' : (r.tie ? 'T' : '') + r.pos));
   return rows.map((r, i) => { const same = rows.filter(x => x.diff === r.diff && x.thru !== 0).length > 1; const first = rows.findIndex(x => x.diff === r.diff); return r.diff == null || r.thru === 0 ? '' : (same ? 'T' : '') + (first + 1); });
 }
 function resultsFor(ev, field) {
@@ -791,12 +813,12 @@ let lbTab = null;   // which round the leaderboard shows ('r1'.. or 'all')
 function teamTable(rows, nm, label) {
   const pos = positions(rows);
   return `<h3 class="lbh">Teams <small>${esc(label)}</small></h3><div class="lbwrap"><table class="lb"><thead><tr><th>Pos</th><th>Team</th><th>Thru</th><th>Pts</th><th>Quota</th><th>+/−</th></tr></thead><tbody>
-    ${rows.map((t, i) => `<tr><td>${pos[i]}</td><td><b>Team ${t.n}</b><span class="lbsub">${t.ids.map(nm).join(', ')}</span></td><td>${thruText(t.thru)}</td><td>${t.thru ? t.total ?? '–' : '–'}</td><td>${t.quota ?? '–'}</td><td class="df ${t.thru ? diffCls(t.diff) : ''}">${t.thru ? fmtDiff(t.diff) : '–'}</td></tr>`).join('')}</tbody></table></div>`;
+    ${rows.map((t, i) => `<tr><td>${pos[i]}</td><td><b>Team ${t.n}</b><span class="lbsub">${t.ids.map(nm).join(', ')}${t.tb && !t.tie ? ` · tiebreak: ${esc(t.tb)}` : ''}</span></td><td>${thruText(t.thru)}</td><td>${t.thru ? t.total ?? '–' : '–'}</td><td>${t.quota ?? '–'}</td><td class="df ${t.thru ? diffCls(t.diff) : ''}">${t.thru ? fmtDiff(t.diff) : '–'}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function indTable(rows) {
   const pos = positions(rows);
   return `<h3 class="lbh">Individual</h3><div class="lbwrap"><table class="lb"><thead><tr><th>Pos</th><th>Player</th><th>Thru</th><th>Pts</th><th>Quota</th><th>+/−</th></tr></thead><tbody>
-    ${rows.map((p, i) => `<tr><td>${pos[i]}</td><td><b>${esc(p.name)}</b></td><td>${thruText(p.thru)}</td><td>${p.total}</td><td>${p.quota}</td><td class="df ${diffCls(p.diff)}">${fmtDiff(p.diff)}</td></tr>`).join('')}</tbody></table></div>`;
+    ${rows.map((p, i) => `<tr><td>${pos[i]}</td><td><b>${esc(p.name)}</b>${p.tb && !p.tie ? `<span class="lbsub">Tiebreak: ${esc(p.tb)}</span>` : ''}</td><td>${thruText(p.thru)}</td><td>${p.total}</td><td>${p.quota}</td><td class="df ${diffCls(p.diff)}">${fmtDiff(p.diff)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function skinsBlock(name, games, nm, carry) {
   if (!games.length) return '';
@@ -829,7 +851,7 @@ function leaderboard(ev, field, own) {
   if (!RES.rounds[0].hasPar) html += `<p class="err" style="margin-top:12px">Points can't be counted until the organizer enters the par for each hole.</p>`;
   return `<section class="card full" id="lbcard"><div class="lbhead"><h2>Leaderboard</h2>${enter}</div>${tabs}
     ${html || '<p class="note">Scores are in. Turn on team or individual quota or skins in the event settings to see standings.</p>'}
-    <p class="note">+/− is points minus quota. During a round it counts quota only for the holes played (quota ÷ 18 per hole).</p></section>`;
+    <p class="note">+/− is points minus quota. During a round it counts quota only for the holes played (quota ÷ 18 per hole). Ties: ${esc(tbText(ev).toLowerCase())}.</p></section>`;
 }
 
 // Who owes what: pots, payouts (as things stand) and each player's net.
@@ -844,7 +866,7 @@ function moneyCard(ev, field, own) {
   const warn = PAY.potUse.filter(x => x.allocated > x.size + 0.005).map(x => `${potName[x.pot]}: ${usd(x.allocated)} is set to be paid out but only ${usd(x.size)} is in it.`)
     .concat(PAY.potUse.filter(x => x.size && x.allocated < x.size - 0.005).map(x => `${potName[x.pot]}: ${usd(x.size - x.allocated)} isn't assigned to any payout.`));
   const groups = PAY.groups.map(gr => `<div class="paygrp"><b>${esc(gr.label)}</b> <span class="note" style="margin:0">${usd(gr.total)}${gr.perSkin ? ` · ${usd(gr.perSkin)} a skin` : ''}</span>
-      ${gr.rows.length ? `<ul>${gr.rows.map(r => `<li>${r.place ? `<span class="pl">${r.place}</span>` : ''}${r.team ? `Team ${r.team} <span class="lbsub" style="display:inline">(${r.ids.map(nm).join(', ')})</span>` : nm(r.ids[0])}${r.what ? ` · ${r.what}` : ''}<b>${usd(r.amount)}</b></li>`).join('')}</ul>` : '<p class="note" style="margin:4px 0 0">Nobody yet.</p>'}</div>`).join('');
+      ${gr.rows.length ? `<ul>${gr.rows.map(r => `<li>${r.place ? `<span class="pl">${r.place}</span>` : ''}${r.team ? `Team ${r.team} <span class="lbsub" style="display:inline">(${r.ids.map(nm).join(', ')})</span>` : nm(r.ids[0])}${r.what ? ` · ${r.what}` : ''}${r.tb ? ` <span class="lbsub" style="display:inline">(tiebreak: ${esc(r.tb)})</span>` : ''}<b>${usd(r.amount)}</b></li>`).join('')}</ul>` : '<p class="note" style="margin:4px 0 0">Nobody yet.</p>'}</div>`).join('');
   const people = field.filter(p => PAY.byPlayer[p.id]).map(p => ({ p, x: PAY.byPlayer[p.id] })).sort((a, b) => b.x.net - a.x.net || a.p.name.localeCompare(b.p.name));
   return `<section class="card full"><h2>Money</h2>
     <p class="note" style="margin:-6px 0 12px">The app keeps track of who owes what. Money changes hands outside the app.${anyScores(field) ? ' Payouts below are as things stand and change until scoring is done.' : ''}</p>
@@ -852,9 +874,24 @@ function moneyCard(ev, field, own) {
     ${own && warn.length ? `<p class="err" style="margin-top:10px">${warn.map(esc).join(' ')}</p>` : ''}
     ${groups ? `<div class="paygrid">${groups}</div>` : ''}
     ${PAY.unclaimed > 0.005 && anyScores(field) ? `<p class="note">${usd(PAY.unclaimed)} not won yet.</p>` : ''}
+    ${own ? tieSettle(ev, PAY, nm) : ''}
     <h3 class="lbh">Each player</h3><div class="lbwrap"><table class="lb lbm"><thead><tr><th>Player</th><th>Paid in</th><th>Won</th><th>Net</th></tr></thead><tbody>
       ${people.map(({ p, x }) => `<tr><td><b>${esc(p.name)}</b>${g.gross.on || g.net.on ? `<span class="lbsub">${{ both: [g.gross.on && 'Gross skins', g.net.on && 'Net skins'].filter(Boolean).join(' + ') || 'No skins', gross: g.gross.on ? 'Gross skins' : 'No skins', net: g.net.on ? 'Net skins' : 'No skins', none: 'No skins' }[CF.skinsChoice(setupOf(ev), p.id)]}</span>` : ''}</td><td>${usd(x.paid)}</td><td>${usd(x.won)}</td><td class="df ${diffCls(x.net)}">${x.net > 0 ? '+' : x.net < 0 ? '−' : ''}${usd(Math.abs(x.net))}</td></tr>`).join('')}
     </tbody></table></div></section>`;
+}
+
+// Organizer: ties the tiebreaker leaves to them (after a playoff or a coin flip).
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function tieSettle(ev, PAY, nm) {
+  const picks = (ev.scoring && ev.scoring.tieOrder) || {}, any = Object.values(picks).some(v => v && v.length);
+  if (!PAY.unsettled.length && !any) return '';
+  const who = (u, i) => (u.key.startsWith('team|') ? `Team ${esc(u.ids[i])} (${u.members[i].map(nm).join(', ')})` : nm(u.ids[i]));
+  return `<div class="tiebox"><h3 class="lbh">Ties to settle</h3>
+    ${PAY.unsettled.length ? PAY.unsettled.map(u => `<div class="tierow"><label for="tie-${esc(u.key)}-${u.place}">${esc(u.label)}: tied for ${ordinal(u.place)} (${usd(u.amount)}). Who won the playoff?</label>
+      <select id="tie-${esc(u.key)}-${u.place}" data-tiepick="${esc(u.key)}" data-ids="${esc(JSON.stringify(u.ids))}" style="width:auto"><option value="">Pick the winner</option>${u.ids.map((id, i) => `<option value="${esc(id)}">${who(u, i)}</option>`).join('')}</select></div>`).join('')
+      : '<p class="note" style="margin:0">Every tie is settled.</p>'}
+    <p class="note" style="margin:8px 0 0">${PAY.unsettled.length ? 'Until you pick, tied players split the money.' : ''}${any ? ' <button type="button" class="linkbtn" id="tiereset">Undo all tie decisions</button>' : ''}</p>
+    <p class="err" id="tieerr" role="alert"></p></div>`;
 }
 
 // Organizer: who is in gross skins, net skins, both or neither.
@@ -870,6 +907,14 @@ function skinsEntries(ev, field) {
     <p class="err" id="skerr" role="alert"></p></section>`;
 }
 function bindCockfight(ev) {
+  const saveTies = tieOrder => store.patchEvent(ev.id, { scoring: Object.assign({}, ev.scoring, { tieOrder }) }).catch(() => { if ($('tieerr')) $('tieerr').textContent = 'Couldn’t save that. Check your connection and try again.'; });
+  document.querySelectorAll('[data-tiepick]').forEach(sel => sel.onchange = () => {
+    if (!sel.value) return;
+    const key = sel.dataset.tiepick, ids = JSON.parse(sel.dataset.ids), all = Object.assign({}, ev.scoring && ev.scoring.tieOrder);
+    all[key] = (all[key] || []).filter(x => !ids.includes(String(x))).concat([sel.value]);
+    saveTies(all);
+  });
+  const tr = $('tiereset'); if (tr) tr.onclick = () => saveTies({});
   document.querySelectorAll('[data-lbtab]').forEach(b => b.onclick = () => { lbTab = b.dataset.lbtab; const y = window.scrollY; renderEvent(); window.scrollTo(0, y); });
   document.querySelectorAll('[data-skin]').forEach(sel => sel.onchange = () => {
     const skinsIn = Object.assign({}, ev.scoring && ev.scoring.skinsIn, { [sel.dataset.skin]: sel.value });

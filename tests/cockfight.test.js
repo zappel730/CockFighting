@@ -195,4 +195,63 @@ t('payouts: overall lines only with more than one round', () => {
   const one = Object.assign({}, setup, { rounds: 1 });
   assert.strictEqual(C.payouts(one, ps, C.eventResults(one, ps, null)).groups.length, 0);
 });
+
+// Three players all at +1: A birdies 1 and bogeys 18, B bogeys 1 and birdies 18, C (2 handicap) bogeys hole 1.
+function tieField() {
+  const a = allPar(); a[0] -= 1; a[17] += 1;
+  const b = allPar(); b[0] += 1; b[17] -= 1;
+  const c = allPar(); c[0] += 1;
+  return [{ id: 'a', name: 'A', ch: 0, cards: [a] }, { id: 'b', name: 'B', ch: 0, cards: [b] }, { id: 'c', name: 'C', ch: 2, cards: [c] }];
+}
+const places = rows => rows.map(x => (x.tie ? 'T' : '') + x.pos + x.id).join(' ');
+t('tiebreak: split keeps everyone tied', () => {
+  const r = C.eventResults({ par: PAR }, tieField(), null);
+  assert.deepStrictEqual(r.rounds[0].individual.map(x => x.diff), [1, 1, 1]);
+  assert.strictEqual(places(r.rounds[0].individual), 'T1a T1b T1c');
+});
+t('tiebreak: matching cards, back 9 then back 6', () => {
+  const r = C.eventResults({ par: PAR, tiebreak: { method: 'cards' } }, tieField(), null);
+  assert.strictEqual(places(r.rounds[0].individual), '1b 2c 3a');   // B and C tie on the back 9, B wins the back 6
+  assert.strictEqual(r.rounds[0].individual[0].tb, 'matching cards');
+});
+t('tiebreak: handicap, then the organizer', () => {
+  let r = C.eventResults({ par: PAR, tiebreak: { method: 'lowhc' } }, tieField(), null);
+  assert.strictEqual(places(r.rounds[0].individual), 'T1a T1b 3c');
+  r = C.eventResults({ par: PAR, tiebreak: { method: 'highhc' } }, tieField(), null);
+  assert.strictEqual(places(r.rounds[0].individual).split(' ')[0], '1c');
+  r = C.eventResults({ par: PAR, tiebreak: { method: 'lowhc', then: 'manual' }, tieOrder: { 'individual|r1': ['b'] } }, tieField(), null);
+  assert.strictEqual(places(r.rounds[0].individual), '1b 2a 3c');
+  assert.strictEqual(r.rounds[0].individual[0].tb, 'organizer’s call');
+});
+t('tiebreak: hardest holes uses stroke index', () => {
+  const si = PAR.map((_, i) => i + 1); si[0] = 18; si[17] = 1;   // the 18th is the hardest hole
+  const r = C.eventResults({ par: PAR, si, tiebreak: { method: 'hardest' } }, tieField(), null);
+  assert.strictEqual(r.rounds[0].individual[0].id, 'b');
+});
+t('tiebreak: only once everyone tied has finished', () => {
+  const rows = () => [{ id: 'a', thru: 17, diff: 1, ph: 5, done: false }, { id: 'b', thru: 18, diff: 1, ph: 9, done: true }];
+  assert.strictEqual(places(C.rankRows(rows(), { tiebreak: { method: 'lowhc' } }, 'individual|r1')), 'T1a T1b');
+  const done = rows(); done[0].done = true; done[0].thru = 18;
+  assert.strictEqual(places(C.rankRows(done, { tiebreak: { method: 'highhc' } }, 'individual|r1')), '1b 2a');
+});
+t('tiebreak: payouts follow it, and list ties the organizer must settle', () => {
+  const money = { buyin: 10, lines: [{ game: 'individual', scope: 'r1', place: 1, unit: '%', value: 60 }, { game: 'individual', scope: 'r1', place: 2, unit: '%', value: 40 }] };
+  let setup = { par: PAR, games: { individual: true }, money, tiebreak: { method: 'cards' } };
+  let pay = C.payouts(setup, tieField(), C.eventResults(setup, tieField(), null));
+  assert.deepStrictEqual(pay.groups[0].rows.map(r => [r.place, r.ids[0], r.amount]), [['1', 'b', 18], ['2', 'c', 12]]);
+  assert.strictEqual(pay.unsettled.length, 0);
+  setup = { par: PAR, games: { individual: true }, money, tiebreak: { method: 'manual' } };
+  pay = C.payouts(setup, tieField(), C.eventResults(setup, tieField(), null));
+  assert.deepStrictEqual(pay.unsettled.map(u => [u.key, u.place, u.ids.length, u.amount]), [['individual|r1', 1, 3, 30]]);
+  assert.strictEqual(pay.groups[0].rows[0].amount, 10);   // split until the organizer settles it
+  setup.tieOrder = { 'individual|r1': ['c'] };
+  pay = C.payouts(setup, tieField(), C.eventResults(setup, tieField(), null));
+  assert.deepStrictEqual(pay.groups[0].rows.map(r => [r.place, r.ids[0], r.amount]), [['1', 'c', 18], ['T2', 'a', 6], ['T2', 'b', 6]]);
+  assert.deepStrictEqual(pay.unsettled.map(u => [u.place, u.ids.length]), [[2, 2]]);
+});
+t('tiebreak: teams use the team card and total handicap', () => {
+  const r = C.eventResults({ par: PAR, tiebreak: { method: 'lowhc' } }, tieField(), { list: [['a', 'b'], ['c', 'b']], mode: 'combined' });
+  assert.ok(r.rounds[0].team.every(x => x.pos));
+});
+
 console.log(n + ' tests passed');
